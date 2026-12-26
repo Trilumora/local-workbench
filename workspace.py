@@ -5,7 +5,8 @@ from threading import Lock
 import json
 import os
 import re
-import shutil
+import pywintypes
+import win32file
 import stat
 import time
 import tempfile
@@ -165,20 +166,28 @@ class Workspace:
                 continue
         return sorted(found, key=lambda item: item['mtime'], reverse=True)
 
-    def _new(self, name, ext, writer=None):
-        dest = self.folder(self.output if writer else self.dev)
+    def _new(self, name, ext, *, source=None, data=None):
+        dest = self.folder(self.output if ext else self.dev)
         stem = valid_name(name)
         for i in range(1, 10000):
             p = dest / (stem + (f' ({i})' if i > 1 else '') + ext)
             try:
-                if not writer:
+                if source is not None:
+                    # Windows CopyFile preserves download-zone metadata and fails on collision.
+                    win32file.CopyFile(str(source), str(p), True)
+                    return p
+                if not ext:
                     p.mkdir()
                     return p
                 out = p.open('xb')
             except FileExistsError:
                 continue
+            except pywintypes.error as error:
+                if error.winerror in (80, 183):
+                    continue
+                raise OSError('复制失败') from error
             with out:
-                writer(out)
+                out.write(data)
             return p
         raise ValueError('同名文件过多，请换一个名称')
 
@@ -189,8 +198,7 @@ class Workspace:
         info = src.stat()
         if info.st_size > 512 * 1024**2:
             raise ValueError('此文件超过 512 MB，请在资源管理器中处理')
-        with src.open('rb') as stream:
-            out = self._new(src.stem[:70]+' - 副本', src.suffix, lambda f: shutil.copyfileobj(stream, f, 1024**2))
+        out = self._new(src.stem[:70]+' - 副本', src.suffix, source=src)
         if out.stat().st_size != info.st_size or src.stat().st_mtime_ns != info.st_mtime_ns:
             raise ValueError('原件发生变化，保留了未验证的副本，请核对后重试')
         return out
@@ -202,7 +210,7 @@ class Workspace:
             raise ValueError('不支持这种新建类型')
         title = valid_name(re.sub(rf'\.{kind}$', '', text.strip(), flags=re.I))
         raw = generate(kind, title)
-        return self._new(title, '.'+kind, lambda f: f.write(raw))
+        return self._new(title, '.'+kind, data=raw)
 
     def pins(self):
         p = self.data / '收藏.json'

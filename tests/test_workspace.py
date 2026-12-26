@@ -29,6 +29,12 @@ class WorkTests(unittest.TestCase):
             self.assertEqual(p.read_bytes(), b'first version')
             self.assertTrue(p.is_relative_to(self.ws.output))
 
+    def test_copy_preserves_windows_download_zone(self):
+        zone = '[ZoneTransfer]\nZoneId=3\n'
+        Path(str(self.source)+':Zone.Identifier').write_text(zone)
+        target = self.ws.copy(self.source)
+        self.assertEqual(Path(str(target)+':Zone.Identifier').read_text(), zone)
+
     def test_office_creates_valid_new_files(self):
         import docx, openpyxl, pptx
         a = self.ws.create('docx', '会议纪要')
