@@ -10,10 +10,17 @@ function match(input,data) {
   const result=(type,value)=>({type,value});
   const s=q.match(/^(?:搜索|查找|搜一下|搜文件|找文件|搜)\s*[:：]?\s*(.+)$/i);
   if (s) return result('search',s[1].trim());
-  q=q.replace(/^(?:请帮我|帮我|请)?(?:打开|启动|进入|查看|看看|切换到)/,'').replace(/\s/g,'').toLowerCase();
+  const prefix=/^(?:请帮我|帮我|请)?(?:打开|启动|进入|查看|看看|切换到)/;
+  const open=prefix.test(q);
+  const raw=q.replace(prefix,'').trim();
+  const drive=raw.match(/^([a-z])\s*(?:盘|[:：])$/i);
+  if(drive)return result('folder',drive[1].toUpperCase()+':\\');
+  if(/^[A-Za-z]:[\\/][^:*?"<>|]*$/.test(raw) && !/(然后|并运行|并执行|再打开)/.test(raw))return result('folder',raw.replaceAll('/','\\'));
+  q=raw.replace(/\s/g,'').toLowerCase();
+  if(['所有应用','全部软件','所有软件','全部应用'].includes(q))return result('allApps','');
   const shortcuts={home:['概览','工作概览','首页','主页'],apps:['应用中心','常用应用','应用','软件'],monitor:['监控','系统监控','电脑状态','系统状态','cpu','内存','网络','磁盘','进程','资源占用'],dev:['开发','开发空间','项目','开发环境'],office:['办公','办公空间','最近文件','最近文档'],files:['文件管理','所有文件','文件','我的电脑','此电脑']};
   const create={xlsx:['表格','excel','台账','工作台账'],docx:['word','文档','会议纪要'],pptx:['ppt','演示文稿','汇报','powerpoint'],project:['项目','项目目录']};
-  if (/^(新建|创建)/.test(q)) {
+  if (!open && /^(新建|创建)/.test(q)) {
     for (const key of Object.keys(create)) if (create[key].includes(q.slice(2))) return result('new',key);
   }
   for (const key of Object.keys(shortcuts)) if(shortcuts[key].includes(q)) return result('go',key);

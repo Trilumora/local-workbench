@@ -201,6 +201,8 @@ class Workspace:
         out = self._new(src.stem[:70]+' - 副本', src.suffix, source=src)
         if out.stat().st_size != info.st_size or src.stat().st_mtime_ns != info.st_mtime_ns:
             raise ValueError('原件发生变化，保留了未验证的副本，请核对后重试')
+        if out.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+            out.chmod(stat.S_IWRITE)
         return out
 
     def create(self, kind, text):

@@ -23,3 +23,16 @@ test('资源单位',()=>{
   assert.equal(readable(1.25*1024**3,2), '1.25 GB');
   assert.equal(readable(0),'0 B');
 });
+test('打开已有位置与新建目录分开处理',()=>{
+  const sample={...data,places:[...data.places,{name:'新建项目',path:'C:\\我的项目'}]};
+  assert.deepEqual(match('打开新建项目目录',sample),{type:'folder',value:'C:\\我的项目'});
+  assert.deepEqual(match('新建项目',sample),{type:'new',value:'project'});
+  assert.deepEqual(match('创建项目目录',sample),{type:'new',value:'project'});
+  assert.deepEqual(match('请帮我打开文档',sample),{type:'folder',value:'D:\\文档'});
+});
+test('磁盘和绝对目录在本机浏览，并可准备对话任务',()=>{
+  assert.deepEqual(match('打开 C 盘',data),{type:'folder',value:'C:\\'});
+  assert.deepEqual(match('进入 C:\\Dev\\My App',data),{type:'folder',value:'C:\\Dev\\My App'});
+  assert.deepEqual(match('打开所有应用',data),{type:'allApps',value:''});
+  assert.equal(match('打开 C:\\Dev 并运行',data),null);
+});

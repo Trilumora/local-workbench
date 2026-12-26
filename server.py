@@ -32,8 +32,9 @@ class Panel(ThreadingHTTPServer):
         self.monitor = machine.Monitor()
         self.apps = machine.catalog()
         self.device = machine.device()
+        self.live_drives = drives is None
         self.places = machine.directories() if drives is None else {}
-        self.ws = Workspace(base, drives or [Path(d['path']) for d in machine.disks()],
+        self.ws = Workspace(base, [Path(d['path']) for d in machine.disks()] if self.live_drives else drives,
                             [p for key,p in self.places.items() if key in ('桌面','下载','文档')],
                             machine.dev_roots() if drives is None else [])
         self.places['办公成果'] = self.ws.output
@@ -58,10 +59,14 @@ class Panel(ThreadingHTTPServer):
             return dict(device=self.device, apps=list(self.apps.values()), pins=ws.pins(), output=str(ws.output), dev=str(ws.dev),
                         places=[dict(name=k, path=str(v)) for k,v in self.places.items()], roots=[str(p) for p in ws.dev_roots])
         if action == 'status':
-            return self.monitor.current or self.monitor.sample()
+            current = self.monitor.current or self.monitor.sample()
+            if self.live_drives:
+                ws.drives = [Path(d['path']) for d in current['disks']]
+            return current
         if action == 'refresh':
             self.apps = machine.catalog()
-            ws.drives = [Path(d['path']) for d in machine.disks()]
+            if self.live_drives:
+                ws.drives = [Path(d['path']) for d in machine.disks()]
             return self.apply('start', {})
         if action == 'projects':
             return dict(projects=ws.projects(), environment=machine.environment())
@@ -86,6 +91,10 @@ class Panel(ThreadingHTTPServer):
             os.startfile(str(p))
         elif action == 'folder':
             machine.reveal(ws.checked(obj['path']))
+        elif action == 'tool':
+            machine.reveal_tool(obj['name'])
+        elif action == 'allApps':
+            machine.all_apps()
         elif action == 'app':
             machine.launch(self.apps, obj['id'])
         elif action == 'window':
@@ -197,6 +206,12 @@ def run(base, open_window=True):
             machine.window(f'http://{HOST}:{PORT}/')
         return
     with panel:
+        # First-time shell icon retrieval can fail when several worker threads race.
+        for item in panel.apps.values():
+            try:
+                machine.icon(item['path'])
+            except (pywintypes.error, ValueError, TypeError, OSError):
+                continue
         Thread(target=panel.monitor_loop, daemon=True).start()
         try:
             if open_window:

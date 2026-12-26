@@ -6,6 +6,11 @@ import machine
 
 
 class MachineTests(unittest.TestCase):
+    def test_icon_present_when_shell_returns_no_handle_on_first_paint(self):
+        with patch('machine.shell.SHGetFileInfo', return_value=(0, (0, 0, '', ''))):
+            raw=machine.icon.__wrapped__(machine.catalog()['word']['path'])
+        self.assertTrue(raw.startswith(b'\x89PNG'))
+
     def test_real_metrics(self):
         sampler = machine.Monitor()
         m = sampler.sample()

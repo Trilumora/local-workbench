@@ -4,6 +4,7 @@ from threading import Thread
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import server
 
@@ -62,3 +63,29 @@ class ServerTests(unittest.TestCase):
         status, data = self.call('/api/list', {'path':str(p.parent)})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)['items'][0]['name'], '测试.xlsx')
+
+    def test_reveal_registered_environment_tool_only(self):
+        with patch('machine.reveal') as reveal:
+            self.assertEqual(self.call('/api/tool', {'name':'Python'})[0], 200)
+            self.assertEqual(reveal.call_args.args[0].name.lower(), 'python.exe')
+            self.assertEqual(self.call('/api/tool', {'name':'random other name'})[0], 400)
+            reveal.assert_called_once()
+
+    def test_restricted_drives_are_kept_on_refresh(self):
+        with patch.object(self.app.ws,'drives', [Path(self.temp.name)]):
+            self.assertEqual(self.call('/api/refresh', {})[0], 200)
+            self.assertEqual(self.app.ws.drives, [Path(self.temp.name)])
+
+    def test_status_tracks_current_local_drives_in_normal_mode(self):
+        original = self.app.ws.drives
+        try:
+            with patch.object(self.app, 'live_drives', True, create=True):
+                status=self.app.apply('status',{})
+                self.assertEqual(self.app.ws.drives, [Path(d['path']) for d in status['disks']])
+        finally:
+            self.app.ws.drives=original
+
+    def test_all_apps_opens_windows_listing(self):
+        with patch('machine.subprocess.Popen') as launch:
+            self.assertEqual(self.call('/api/allApps', {})[0], 200)
+            self.assertEqual(launch.call_args.args[0][-1],'shell:AppsFolder')

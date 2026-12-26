@@ -1,4 +1,5 @@
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -35,6 +36,14 @@ class WorkTests(unittest.TestCase):
         target = self.ws.copy(self.source)
         self.assertEqual(Path(str(target)+':Zone.Identifier').read_text(), zone)
 
+    def test_copy_is_editable_if_original_is_readonly(self):
+        self.source.chmod(stat.S_IREAD)
+        target = self.ws.copy(self.source)
+        self.assertTrue(self.source.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        self.assertFalse(target.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        target.write_bytes(b'edited')
+        self.assertEqual(self.source.read_bytes(), b'first version')
+
     def test_office_creates_valid_new_files(self):
         import docx, openpyxl, pptx
         a = self.ws.create('docx', '会议纪要')
@@ -47,6 +56,11 @@ class WorkTests(unittest.TestCase):
         slides = pptx.Presentation(self.ws.create('pptx', '月度总结')).slides
         self.assertEqual(slides[0].shapes.title.text, '月度总结')
         self.assertGreaterEqual(len(slides), 3)
+        for slide in slides:
+            head=slide.shapes.title
+            body=slide.placeholders[1]
+            self.assertGreater(body.top,head.top+head.height)
+            self.assertLessEqual(body.top+body.height,7.5*914400)
         self.assertTrue(self.ws.create('project', '测试项目').is_dir())
 
     def test_bad_inputs(self):

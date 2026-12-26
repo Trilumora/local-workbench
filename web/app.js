@@ -31,7 +31,7 @@ const placeIcons={桌面:'desktop',下载:'download',文档:'doc',图片:'pic',�
 const categories={docx:['会议纪要','Word','W'],xlsx:['工作台账','Excel','X'],pptx:['项目汇报','PowerPoint','P'],project:['新建项目','项目文件夹','']};
 const defaults=['weixin','feishu','word','excel','powerpoint','hbuilder','idea','webstorm','navicat','opencode'];
 const screen=$('#screen'), modal=$('#modal'), q=$('#q'), suggestions=$('#suggest');
-let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastAction='', lastMsg='';
+let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastMsg='';
 let ready=false, refreshing=false, busy=false;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
@@ -58,8 +58,9 @@ function notice(msg='') {
 }
 async function api(name,data={}) {
   let r;
-  try { r=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Workbench':'1'},body:JSON.stringify(data),signal:AbortSignal.timeout(16000)}); }
-  catch { throw Error('连接已中断。请双击“启动工作台.cmd”，再刷新本页。'); }
+  const writing=name==='new'||name==='copy';
+  try { r=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Workbench':'1'},body:JSON.stringify(data),signal:AbortSignal.timeout(writing?240000:16000)}); }
+  catch { throw Error(writing?'暂时无法确认结果，请先查看保存目录，避免重复提交。':'连接已中断。请双击“启动工作台.cmd”，再刷新本页。'); }
   const result=await r.json();
   if(!r.ok) throw Error(result.error||'暂时无法完成操作');
   return result;
@@ -82,8 +83,9 @@ function pageTitle(actions=''){
 const live=()=>`<span class="live"><i class="dot"></i>实时更新 <span id="sampleTime"></span></span>`;
 function graph(values,key,color) {
   if (values.length<2) return '';
-  const max=key==='network'?Math.max(...values,1024):100;
-  const pts=values.map((y,i)=>[i*112/(values.length-1),38-(y/max)*34]);
+  const min=key==='mem'?Math.max(0,Math.min(...values)-2):0;
+  const max=key==='network'?Math.max(...values,1024):key==='mem'?Math.min(100,Math.max(...values)+2):Math.max(15,...values);
+  const pts=values.map((y,i)=>[i*112/(values.length-1),38-((y-min)/(max-min))*34]);
   const line=pts.map(([x,y],i)=>i?`C${(x+pts[i-1][0])/2},${pts[i-1][1]} ${(x+pts[i-1][0])/2},${y} ${x},${y}`:`M${x},${y}`).join(' ');
   return `<svg class="trend" viewBox="0 0 112 42" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="g${key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".24"/><stop offset="1" stop-color="${color}" stop-opacity=".015"/></linearGradient></defs><path d="${line}V42H0Z" fill="url(#g${key})"/><path d="${line}" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" fill="none"/></svg>`;
 }
@@ -158,14 +160,14 @@ function monitor(){
 function pills(items){return `<div class="pills">${items.map(s=>btn('filter',s,esc(s),s===selection?'current':'')).join('')}</div>`;}
 function apps(){
   const filtered=store.apps.filter(a=>selection==='全部'||a.category===selection||selection==='已收藏'&&store.pins.app.includes(a.id));
-  screen.innerHTML=pageTitle(`<span class="hint">已识别 ${store.apps.length} 个应用</span>`)+panel('应用启动器',pills(['全部','已收藏','开发','办公','沟通','浏览器','系统'])+`<p class="hint">点击应用即可启动。点星标可将它排到首页前面，首页最多显示 10 个。</p><div class="catalog">${appButtons(filtered,true)}</div>`+(!filtered.length?empty('暂无收藏，点应用右侧的星标添加') :''));
+  screen.innerHTML=pageTitle(btn('allApps','',field('external','Windows 所有应用'),'secondary'))+panel('应用启动器',pills(['全部','已收藏','开发','办公','沟通','浏览器','系统'])+`<p class="hint">点击应用即可启动。点星标可将它排到首页前面，首页最多显示 10 个。</p><div class="catalog">${appButtons(filtered,true)}</div>`+(!filtered.length?empty('暂无收藏，点应用右侧的星标添加') :''),`<span class="hint">本机常用软件 · ${store.apps.length} 个</span>`);
 }
 function projectRow(f){
   return `<div class="projectRow">${btn('browse',f.path,`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><b class="clip">${esc(f.name)}</b><small class="clip">${esc(f.path)}</small></span>`,'fileMain',f.path)}<span class="tags">${f.tags.slice(0,2).map(s=>`<span>${esc(s)}</span>`).join('')}</span>${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
 }
 function dev(){
   const content=tools?tools.projects.map(projectRow).join('')||empty('尚未识别到项目，可先新建项目目录。'):empty('正在识别项目…');
-  const env=tools?tools.environment.map(e=>`<div class="env"><i class="dot"></i><b>${esc(e.name)}</b><span>${esc(e.version||'已检测到')}</span>${mini('folder',e.path,'folder','定位程序')}${mini('clip',e.path,'copy','复制程序路径')}</div>`).join(''):'';
+  const env=tools?tools.environment.map(e=>`<div class="env"><i class="dot"></i><b>${esc(e.name)}</b><span>${esc(e.version||'已检测到')}</span>${mini('tool',e.name,'folder','定位程序')}${mini('clip',e.path,'copy','复制程序路径')}</div>`).join(''):'';
   screen.innerHTML=pageTitle(btn('new','project',field('plus','新建项目'),'primary'))+
     panel('开发工具',`<div class="quickApps strip">${appButtons(store.apps.filter(a=>a.category==='开发'))}</div>`,more('apps'))+
     `<div class="homeGrid topAlign"><div class="stack">${panel('本机项目',content,`<span class="hint">${tools?.projects.length||0} 个项目</span>`)}${panel('项目位置',`<div class="locations">${store.roots.map(p=>place(p,label(p),'folder')).join('')}</div><p class="hint">按目录下一级的 Git、Java、Node.js 等项目标记识别。</p>`)}</div>${panel('开发环境',env,btn('refresh','',field('refresh','检测'),'more'))}</div>`;
@@ -250,7 +252,7 @@ async function go(target,opts={}){
     try{
       const data=opts.search?await api('search',{term:opts.search,path:currentPath||null}):await api('list',{path:currentPath,sort,offset:opts.offset||0});
       if(id!==requestID)return;
-      listing={...data,search:opts.search};
+      listing={...data,search:opts.search};if(data.path)currentPath=data.path;
     }catch(err){
       if(id!==requestID)return;
       currentPath='';toast(err.message);
@@ -268,6 +270,19 @@ async function loadDocs(id){
   if(view==='home'&&$('#homeDocs'))$('#homeDocs').innerHTML=data.items.slice(0,5).map(f=>fileRow(f,true)).join('')||empty('常用目录中还没有文档');
   if(view==='office')office();
 }
+async function afterSave(f,heading){
+  fileInfo(f,heading);
+  const id=requestID;
+  try{
+    if(view==='dev'&&f.folder){
+      const data=await api('projects');if(id===requestID){tools=data;dev();}
+    }else if(!f.folder && (view==='home'||view==='office'))await loadDocs(id);
+    else if(view==='files' && currentPath && parent(f.path).toLowerCase()===currentPath.toLowerCase() && !listing?.search){
+      const data=await api('list',{path:currentPath,sort,offset:listing?.offset||0});
+      if(id===requestID){listing=data;files();}
+    }
+  }catch{notice('已成功保存，列表暂未更新，请手动刷新。');}
+}
 function hideSuggest(){suggestions.hidden=true;}
 function openSuggest(){
   if(!ready)return;
@@ -275,14 +290,17 @@ function openSuggest(){
   const choice=(type,val,ico,title,hint)=>btn(type,val,icon(ico,17)+`<b class="clip">${esc(title)}</b><small>${esc(hint)}</small>`,'choice');
   let items='';
   if(plan){
-    const k=plan.type, names={folder:'打开目录',go:'切换页面',app:'启动应用',search:'搜索文件',new:'新建'};
-    items+=choice(k==='folder'?'browse':k,plan.value,{folder:'folder',go:plan.value,app:'apps',search:'search',new:'plus'}[k],text,names[k]);
+    const k=plan.type, names={folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',new:'新建'};
+    items+=choice(k==='folder'?'browse':k,plan.value,{folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',new:'plus'}[k],text,names[k]);
   }
   if(text){
     items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
     items+=store.places.filter(d=>d.name.includes(text)&&d.path!==plan?.value).slice(0,2).map(p=>choice('browse',p.path,'folder',p.name,'进入目录')).join('');
-    if(plan?.type!=='search')items+=choice('search',text,'search',`查找「${text}」`,'常用目录');
-    items+=choice('draft',text,'send','将这条指令交给对话','复制后发送');
+    const draft=choice('draft',text,'send','将这条指令交给对话','复制后发送');
+    const task=!plan&&(/^(请|帮我|把|将|整理|汇总|检查|分析|编写|开发|生成|新建|创建)/.test(text)||text.length>100);
+    if(task)items=draft+items;
+    if(plan?.type!=='search'&&text.length<=100)items+=choice('search',text,'search',`查找「${text}」`,'常用目录');
+    if(!task)items+=draft;
   } else{
     items='<p class="hint">快捷指令</p>'+choice('browse',store.places.find(p=>p.name==='下载')?.path||store.output,'download','打开下载目录','文件管理')+choice('go','monitor','monitor','查看内存','系统监控')+choice('new','xlsx','plus','新建表格','办公空间')+choice('assign','','send','准备对话任务','复制后发送');
   }
@@ -344,6 +362,8 @@ async function act(action,value){
     case 'search':return go('files',{search:value});
     case 'app':await api('app',{id:value});return toast('已请求启动 '+(store.apps.find(a=>a.id===value)?.name||'应用'));
     case 'folder':await api('folder',{path:value});return toast('已请求资源管理器定位');
+    case 'tool':await api('tool',{name:value});return toast('已请求定位 '+value);
+    case 'allApps':await api('allApps');return toast('已请求打开 Windows 所有应用');
     case 'clip':return copyText(value);
     case 'assign':return assignment(value);
     case 'draft':return assignment('',value);
@@ -351,8 +371,8 @@ async function act(action,value){
     case 'edit':await api('edit',{path:value});return modal.close();
     case 'info':return fileInfo([...(listing?.items||[]),...(docList?.items||[])].find(e=>e.path===value));
     case 'copy':{
-      const f=await api('copy',{path:value});fileInfo(f,'已另存工作副本');
-      return loadDocs(requestID);
+      const f=await api('copy',{path:value});
+      return afterSave(f,'已另存工作副本');
     }
     case 'new':return newFile(value);
     case 'pin':case 'star':{
@@ -371,8 +391,8 @@ document.addEventListener('click',async e=>{
   if(button.closest('#suggest')){hideSuggest();q.value='';q.blur();}
   const action=button.dataset.action;
   if(!ready && !['refresh','help','close','menu','window','taskCopy','assign'].includes(action))return;
-  if(busy && ['copy','edit','window','app','folder'].includes(action))return;
-  const lock=['copy','edit','window','app','folder','pin','star'].includes(action);
+  const lock=['copy','edit','window','app','allApps','tool','folder','pin','star'].includes(action);
+  if(busy && lock)return;
   if(lock){busy=true;button.disabled=true;}
   try{await act(action,button.dataset.value||'');}
   catch(err){errorMessage(err);}
@@ -394,9 +414,7 @@ document.addEventListener('submit',async e=>{
     const submit=form.querySelector('button[type=submit]');submit.disabled=true;
     try{
       const f=await api('new',{kind:form.dataset.kind,name:$('#filename').value});
-      if(view==='dev'&&f.folder){tools=await api('projects');dev();}
-      if(!f.folder)await loadDocs(requestID);
-      fileInfo(f,f.folder?'已创建项目目录':'已创建办公文件');
+      await afterSave(f,f.folder?'已创建项目目录':'已创建办公文件');
     }catch(err){errorMessage(err);}
     finally{busy=false;submit.disabled=false;}
   }
@@ -404,6 +422,7 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('change',e=>{if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}});
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
+  if(e.isComposing||e.keyCode===229)return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!modal.open){e.preventDefault();q.focus();q.select();openSuggest();}
   if(e.key==='Escape'){hideSuggest();menu(false);q.blur();}
   if(!suggestions.hidden&&['ArrowDown','ArrowUp'].includes(e.key)){

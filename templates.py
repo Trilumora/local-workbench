@@ -51,23 +51,45 @@ def _report(title):
     from pptx import Presentation
     from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
     deck = Presentation()
     deck.slide_width, deck.slide_height = Inches(13.333), Inches(7.5)
     for i, text in enumerate([title, '工作进展', '问题与对策', '下一步计划']):
         slide = deck.slides.add_slide(deck.slide_layouts[1 if i else 0])
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor.from_string('F2F6FF' if i else '203586')
+        accent=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(.9), Inches(.65 if i else 1.7), Inches(.78), Inches(.075))
+        accent.fill.solid()
+        accent.fill.fore_color.rgb = RGBColor.from_string('3C6AFF' if i else '7FDBD3')
+        accent.line.fill.background()
+        accent.shadow.inherit = False
         head = slide.shapes.title
-        head.left, head.width, head.top = Inches(.8), Inches(11.7), Inches(.6 if i else 2)
+        head.left, head.width, head.top = Inches(.8), Inches(11.7), Inches(.85 if i else 2)
+        head.height=Inches(.8 if i else 2.1)
         head.text = text
+        head.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        head.text_frame.word_wrap=True
+        head.text_frame.paragraphs[0].alignment=PP_ALIGN.LEFT
         font = head.text_frame.paragraphs[0].font
-        font.name, font.bold, font.size = '微软雅黑', True, Pt(32 if i or len(title) > 14 else 44)
+        size = 32 if i else 19 if len(title)>43 else 26 if len(title)>28 else 34 if len(title)>16 else 44
+        font.name, font.bold, font.size = '微软雅黑', True, Pt(size)
         font.color.rgb = RGBColor.from_string('203586' if i else 'FFFFFF')
         body = slide.placeholders[1]
         body.left, body.width = Inches(.8), Inches(11.7)
+        body.top, body.height = (Inches(1.95), Inches(4.9)) if i else (Inches(4.32), Inches(.65))
         if not i:
             body.text = date.today().strftime('%Y.%m.%d')
+            body.text_frame.paragraphs[0].alignment=PP_ALIGN.LEFT
+            body.text_frame.paragraphs[0].font.size=Pt(19)
             body.text_frame.paragraphs[0].font.color.rgb = RGBColor.from_string('B9D7FF')
+        else:
+            number=slide.shapes.add_textbox(Inches(11.4),Inches(.85),Inches(1),Inches(.5))
+            number.text=f'{i:02d}'
+            fmt=number.text_frame.paragraphs[0]
+            fmt.alignment=PP_ALIGN.RIGHT
+            fmt.font.size=Pt(18)
+            fmt.font.color.rgb=RGBColor.from_string('5673BB')
     return deck
 
 

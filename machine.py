@@ -148,6 +148,20 @@ def reveal(path):
         subprocess.Popen([str(WIN/'explorer.exe'), '/select,', str(path)])
 
 
+def all_apps():
+    subprocess.Popen([str(WIN/'explorer.exe'), 'shell:AppsFolder'])
+
+
+def reveal_tool(name):
+    tool = next((e for e in environment() if e['name'] == name), None)
+    if not tool:
+        raise ValueError('没有检测到该开发工具')
+    p = Path(tool['path'])
+    if not re.match(r'^[A-Za-z]:\\', str(p)) or not p.is_file():
+        raise ValueError('找不到开发工具的本地位置')
+    reveal(p)
+
+
 def window(url):
     for exe in (X86/'Microsoft/Edge/Application/msedge.exe', PROGRAMS/'Google/Chrome/Application/chrome.exe'):
         if exe.is_file():
@@ -159,14 +173,21 @@ def window(url):
 @lru_cache(maxsize=50)
 def icon(path):
     ok, details = shell.SHGetFileInfo(str(Path(path)), 0, shellcon.SHGFI_ICON | shellcon.SHGFI_LARGEICON)
-    if not ok or not details[0]:
-        raise ValueError('无图标')
-    handle = details[0]
+    handle = details[0] if ok else None
+    if not handle:
+        large, small = win32gui.ExtractIconEx(str(path), 0, 1)
+        for h in small + large[1:]:
+            win32gui.DestroyIcon(h)
+        if not large:
+            raise ValueError('无图标')
+        handle = large[0]
     mask = color = None
     try:
         _, _, _, mask, color = win32gui.GetIconInfo(handle)
+        if not color:
+            raise ValueError('未取得图标')
         bm = win32gui.GetObject(color)
-        if not color or bm.bmBitsPixel != 32:
+        if bm.bmBitsPixel != 32:
             raise ValueError('不支持的图标格式')
         buf = ctypes.create_string_buffer(bm.bmWidthBytes * bm.bmHeight)
         if not ctypes.windll.gdi32.GetBitmapBits(ctypes.c_void_p(int(color)), len(buf), buf):
