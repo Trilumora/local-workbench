@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light"><title>本机工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+  <script defer src="/commands.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+  <aside id="rail">
+    <button class="brand" data-action="go" data-value="home"><img src="/mark.svg" alt="" width="34" height="34">本机工作台</button>
+    <nav id="nav" aria-label="主导航"></nav>
+    <div class="rail-dirs" id="links"></div>
+    <div class="rail-end">
+      <button class="navitem" data-action="help"><i data-i="help"></i>使用说明</button>
+      <div class="device" id="computer"></div>
+    </div>
+  </aside>
+  <button id="shade" data-action="menu" aria-label="关闭导航栏"></button>
+  <div class="layout">
+    <header>
+      <button class="square menu" data-action="menu" title="导航" aria-label="导航"><i data-i="menu"></i></button>
+      <div id="command">
+        <form id="query"><i data-i="search"></i><input id="q" type="search" maxlength="180" autocomplete="off" aria-label="搜索或输入指令" placeholder="搜索应用、文件，或输入指令…"><kbd>Ctrl K</kbd></form>
+        <div id="suggest" hidden></div>
+      </div>
+      <div class="top-actions">
+        <button class="square" title="刷新数据" aria-label="刷新数据" data-action="refresh"><i data-i="refresh"></i></button>
+        <button class="square" title="使用说明" aria-label="使用说明" data-action="help"><i data-i="help"></i></button>
+        <span class="divider"></span>
+        <button class="pop" title="打开独立窗口" aria-label="打开独立窗口" data-action="window"><i data-i="external"></i><span>独立窗口</span></button>
+      </div>
+    </header>
+    <div id="mobileNav" aria-label="页面切换"></div>
+    <main><div id="alert" role="status" hidden></div><div id="screen"><p class="empty">正在读取本机信息…</p></div></main>
+  </div>
+  <dialog id="modal" aria-labelledby="mtitle"><div id="inside"></div></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
