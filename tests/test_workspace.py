@@ -1,0 +1,88 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from workspace import Workspace
+
+
+class WorkTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+        self.home = self.root / '日常资料'
+        self.home.mkdir()
+        self.source = self.home / '报价明细.txt'
+        self.source.write_bytes(b'first version')
+        self.ws = Workspace(self.root / '面板', [self.root], [self.home], [self.home])
+
+    def test_copy_never_overwrites(self):
+        ts = self.source.stat().st_mtime_ns
+        with ThreadPoolExecutor(4) as t:
+            copies = list(t.map(lambda _: self.ws.copy(self.source), range(4)))
+        self.assertEqual(len(set(copies)), 4)
+        self.assertEqual(self.source.stat().st_mtime_ns, ts)
+        for p in copies:
+            self.assertEqual(p.read_bytes(), b'first version')
+            self.assertTrue(p.is_relative_to(self.ws.output))
+
+    def test_office_creates_valid_new_files(self):
+        import docx, openpyxl, pptx
+        a = self.ws.create('docx', '会议纪要')
+        b = self.ws.create('docx', '会议纪要.docx')
+        self.assertNotEqual(a, b)
+        self.assertEqual(docx.Document(a).paragraphs[0].text, '会议纪要')
+        sheet = openpyxl.load_workbook(self.ws.create('xlsx', '跟进台账'))
+        self.assertIn('负责人', [c.value for c in sheet.active[1]])
+        sheet.close()
+        slides = pptx.Presentation(self.ws.create('pptx', '月度总结')).slides
+        self.assertEqual(slides[0].shapes.title.text, '月度总结')
+        self.assertGreaterEqual(len(slides), 3)
+        self.assertTrue(self.ws.create('project', '测试项目').is_dir())
+
+    def test_bad_inputs(self):
+        for name in ('', '..', 'AUX', 'COM2.txt', 'NUL ', '../abc', 'doc:meta', r'D:\dir', '.git', 'test?'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.ws.create('project', name)
+        with self.assertRaises(ValueError):
+            self.ws.create('exe', '项目')
+        for p in (self.home.parent.parent, self.home / '..' / self.source.name, Path('abc'), Path(r'\\server\share')):
+            with self.assertRaises(ValueError):
+                self.ws.checked(p)
+
+    def test_directory_junction_excluded(self):
+        junction = self.home / '外接目录'
+        other = self.root / '另一位置'
+        other.mkdir()
+        subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/j', str(junction), str(other)], check=True, capture_output=True)
+        with self.assertRaises(ValueError):
+            self.ws.checked(junction)
+        self.assertNotIn(str(junction), [e['path'] for e in self.ws.listing(self.home)['items']])
+
+    def test_metadata_search_recents_and_projects(self):
+        project = self.home / '小程序'
+        project.mkdir()
+        (project / 'package.json').write_text('{}')
+        (project / '报价单.xlsx').touch()
+        (project / '.env').touch()
+        (project / '~$报价单.xlsx').touch()
+        names = [e['name'] for e in self.ws.search('报价')['items']]
+        self.assertCountEqual(names, ['报价明细.txt', '报价单.xlsx'])
+        self.assertEqual(len(self.ws.search('报价', project)['items']), 1)
+        self.assertEqual(len(self.ws.recent()['items']), 2)
+        self.assertIn('小程序', [p['name'] for p in self.ws.projects()])
+        self.assertNotIn('.env', [e['name'] for e in self.ws.listing(project)['items']])
+        self.assertFalse(self.ws.search('不存在')['items'])
+        self.assertTrue(self.ws.search('报价', limit=1)['partial'])
+
+    def test_pin_and_unpin(self):
+        self.ws.pin('dir', str(self.home), True)
+        self.ws.pin('dir', str(self.home), True)
+        self.assertEqual(self.ws.pins()['dir'], [str(self.home)])
+        self.ws.pin('dir', str(self.home), False)
+        self.assertFalse(self.ws.pins()['dir'])
+        with self.assertRaises(ValueError):
+            self.ws.pin('dir', str(self.source), True)
