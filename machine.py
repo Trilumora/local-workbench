@@ -49,6 +49,8 @@ APP_CATEGORIES = ('办公', '沟通', 'AI 工具', '开发', '浏览器', '影�
 LINK_ID = re.compile(r'^[a-z][a-z0-9+.-]*:(?!\\)', re.I)
 NOT_APP_NAME = re.compile(r'^(卸载|uninstall|remove\b|移除)|^add a new|^help$|website|官网|\bdocs?\b|\bfaqs?\b|release notes|\bmanuals?\b|'
                           r'\bhowto\b|\bwiki\b|sample configuration|web site|windows notes|常见问题|\breadme\b|帮助|使用说明|用户手册|使用指南|documentation', re.I)
+# Applications whose own name happens to contain a help word.
+HELP_APPS = {'获取帮助', 'get help'}
 NOT_APP_TARGET = re.compile(r'(^|[\\/])(unins\d*|uninstall|卸载[^\\/]*|setup)\.exe$|msiexec', re.I)
 # Guessed from the display name; the first matching rule wins.
 CATEGORY_RULES = (
@@ -229,7 +231,7 @@ def app_key(name):
 
 def is_application(name, appid, path):
     # Links such as https://, ms-settings: or mailto: are not apps; drive paths keep their colon.
-    if LINK_ID.match(appid) or NOT_APP_NAME.search(name):
+    if LINK_ID.match(appid) or (name.casefold() not in HELP_APPS and NOT_APP_NAME.search(name)):
         return False
     return not path or (os.path.splitext(path)[1].lower() in APP_EXTENSIONS and not NOT_APP_TARGET.search(path))
 
