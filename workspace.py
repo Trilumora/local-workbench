@@ -199,7 +199,7 @@ class Workspace:
                     for entry in entries:
                         name = entry.name.casefold()
                         # Hidden .git and .idea are evidence at this level, never scan targets.
-                        if name in MARKERS or name in ('index.html', 'main.py', 'app.vue', 'js', 'css'):
+                        if name in MARKERS or name in ('index.html', 'main.py', 'app.vue', 'js', 'css', 'projectsettings'):
                             names.add(name)
                         ext = name.rpartition('.')[2] if '.' in name else ''
                         if ext in PROJECT_SUFFIXES or ext in ('js', 'css', 'ts'):
@@ -218,7 +218,8 @@ class Workspace:
                         if not visible(entry.name, meta):
                             continue
                         child = Path(entry.path)
-                        if child not in (self.data, self.internal) and child not in roots:
+                        # The Go module cache holds a go.mod for every downloaded version of every module.
+                        if child not in (self.data, self.internal) and child not in roots and tuple(p.casefold() for p in child.parts[-4:-1]) != ('go', 'pkg', 'mod'):
                             children.append((child, meta, name in ('uni_modules', 'nativeplugins')))
             except OSError:
                 skipped += 1
@@ -227,8 +228,12 @@ class Workspace:
             repo = bool(names & {'.git', '.hg', '.svn'})
             tags = [tag for key, tag in MARKERS.items() if key in names]
             tags.extend(tag for ext, tag in PROJECT_SUFFIXES.items() if ext in extensions)
-            # A package manager may leave a manifest in the user profile or drive root.
-            if not repo and (folder == home or folder == folder.parent):
+            if 'projectsettings' in names and (folder / 'ProjectSettings' / 'ProjectVersion.txt').is_file():
+                tags.append('Unity')
+            # The user profile and drive roots are containers, even when versioned as a dotfiles repository
+            # or holding a stray package manifest; they never make the folders below them "nested".
+            top = folder == home or folder in roots
+            if top:
                 tags = []
             elif not tags and not nested:
                 if 'main.py' in names:

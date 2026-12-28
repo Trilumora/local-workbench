@@ -33,7 +33,7 @@ const defaults=['weixin','feishu','word','excel','powerpoint','hbuilder','idea',
 const screen=$('#screen'), modal=$('#modal'), q=$('#q'), suggestions=$('#suggest');
 let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastMsg='';
 let ready=false, refreshing=false, busy=false;
-let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectRequest=0;
+let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectTyping, projectRequest=0;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
 const localTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
@@ -176,8 +176,10 @@ function matchingProjects(){
 }
 function projectContent(rows=matchingProjects()){
   if(rows.length)return rows.map(projectRow).join('');
-  if(!tools||tools.scanning)return empty('正在识别本机项目，可继续使用工作台…');
-  return empty(tools.scanError?'暂时无法读取项目列表':tools.projects.length?'没有匹配项，请调整分类或关键词。':'尚未识别到项目，可先新建项目目录。');
+  const all=tools?.projects||[];
+  // During a rescan the previous list stays visible, so an empty result then means "no match".
+  if(!tools||(tools.scanning&&!all.length))return empty('正在识别本机项目，可继续使用工作台…');
+  return empty(tools.scanError?'暂时无法读取项目列表':all.length?'没有匹配项，请调整分类或关键词。':'尚未识别到项目，可先新建项目目录。');
 }
 function drawProjects(scroll=0){
   const rows=matchingProjects(), all=tools?.projects||[], list=$('#projectList');
@@ -197,8 +199,12 @@ function scanState(){
   state.textContent=tools?.scanError||(running?`正在扫描 ${scope} · 已检查 ${tools?.checked||0} 个目录`:`${scope} · 已检查 ${tools.checked} 个目录${skipped}`);
   state.classList.toggle('warm',!!tools?.scanError);
   const button=$('[data-action="rescan"]');
-  button.disabled=running;
-  button.innerHTML=field('refresh',running?'扫描中':'重新扫描');
+  // Polling runs several times a second. Keep the focused button's node, and use aria-disabled rather than
+  // disabled so that keyboard focus is not thrown off the button that started the scan.
+  if((button.getAttribute('aria-disabled')==='true')!==running){
+    if(running)button.setAttribute('aria-disabled','true');else button.removeAttribute('aria-disabled');
+    button.innerHTML=field('refresh',running?'扫描中':'重新扫描');
+  }
 }
 function environmentRows(){
   return (tools?.environment||[]).map(e=>`<div class="env"><i class="dot"></i><b>${esc(e.name)}</b><span>${esc(e.version||'已检测到')}</span>${mini('tool',e.name,'folder','定位程序')}${mini('clip',e.path,'copy','复制程序路径')}</div>`).join('');
@@ -321,7 +327,7 @@ async function go(target,opts={}){
   menu(false);hideSuggest();if(modal.open)modal.close();
   if(view==='dev'){
     projectScroll=$('#projectList')?.scrollTop||0;
-    clearTimeout(projectTimer);projectRequest++;
+    clearTimeout(projectTimer);clearTimeout(projectTyping);projectRequest++;
   }
   const id=++requestID;
   view=target;selection=opts.filter||'全部';currentPath=opts.path||'';listing=null;
@@ -432,7 +438,7 @@ async function act(action,value){
     case 'close': return modal.close();
     case 'help': return help();
     case 'refresh': return init(true);
-    case 'rescan': return loadProjects(true);
+    case 'rescan': if(tools?.scanning)return; return loadProjects(true);
     case 'projectRole': projectRole=value;return drawProjects();
     case 'window': await api('window');return toast('已请求打开独立窗口');
     case 'go': return go(value);
@@ -503,7 +509,8 @@ document.addEventListener('submit',async e=>{
   }
 });
 document.addEventListener('change',e=>{if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}});
-document.addEventListener('input',e=>{if(e.target.id==='projectSearch'){projectQuery=e.target.value;drawProjects();}});
+// Long lists are rebuilt in one pass after a pause in typing, instead of once per keystroke.
+document.addEventListener('input',e=>{if(e.target.id==='projectSearch'){projectQuery=e.target.value;clearTimeout(projectTyping);projectTyping=setTimeout(()=>{if(view==='dev')drawProjects();},120);}});
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;

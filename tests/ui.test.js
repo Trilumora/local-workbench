@@ -46,6 +46,42 @@ test('离开开发空间后，迟到的扫描结果不再更新页面',async()=>
   await vm.runInContext(`view='dev';tools={projects:[]};api=async()=>{view='office';return {projects:[{name:'旧数据'}]};};loadProjects()`,ctx);
   assert.equal(vm.runInContext('tools.projects.length',ctx),0);
 });
+test('扫描进行中筛选无结果时提示没有匹配项，而不是正在识别',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`tools={scanning:true,scanError:'',projects:[{name:'已有',path:'C:\\\\a',tags:['Git'],role:'主项目'}]};projectQuery='zzz'`,ctx);
+  assert.match(vm.runInContext(`projectContent()`,ctx),/没有匹配项/);
+  assert.doesNotMatch(vm.runInContext(`projectContent()`,ctx),/正在识别/);
+  vm.runInContext(`tools.projects=[]`,ctx);
+  assert.match(vm.runInContext(`projectContent()`,ctx),/正在识别/);
+});
+test('轮询不重写状态未变的重新扫描按钮并保留焦点，筛选输入经过防抖',()=>{
+  const {actions,ctx}=setup();
+  const original=ctx.document.querySelector('x'), events=ctx.events;
+  const state={textContent:'',classList:{toggle(){}}}, button={attrs:{},written:0,
+    setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];},getAttribute(k){return this.attrs[k]??null;},
+    set innerHTML(v){this.written++;},get innerHTML(){return '';}};
+  ctx.document.querySelector=s=>s==='#scanState'?state:s.includes('rescan')?button:original;
+  vm.runInContext(`tools={scanning:true,checked:5,skipped:0,drives:['C:\\\\'],scanError:''}`,ctx);
+  vm.runInContext(`scanState();scanState()`,ctx);
+  assert.equal(button.written,1);
+  assert.equal(button.attrs['aria-disabled'],'true');
+  assert.match(state.textContent,/本地磁盘 C:/);
+  vm.runInContext(`tools.scanning=false`,ctx);
+  vm.runInContext(`scanState()`,ctx);
+  assert.equal(button.written,2);
+  assert.equal(button.attrs['aria-disabled'],undefined);
+  vm.runInContext(`tools.scanning=true;loadProjects=()=>events.push('rescan');`,ctx);
+  vm.runInContext(`act('rescan','')`,ctx);
+  vm.runInContext(`tools.scanning=false;act('rescan','')`,ctx);
+  assert.deepEqual(events,['rescan']);
+  const delays=[];
+  ctx.setTimeout=(fn,ms)=>delays.push(ms);
+  vm.runInContext(`view='dev';projectQuery='';drawProjects=()=>events.push('drawn');`,ctx);
+  actions.input({target:{id:'projectSearch',value:'项'}});
+  assert.deepEqual(events,['rescan']);
+  assert.equal(vm.runInContext('projectQuery',ctx),'项');
+  assert.deepEqual(delays,[120]);
+});
 test('创建已完成时，刷新失败不会让用户重复提交',async()=>{
   const {actions,ctx}=setup();
   vm.runInContext(`api=async()=>({name:'测试.xlsx',folder:false}); fileInfo=f=>events.push('saved');

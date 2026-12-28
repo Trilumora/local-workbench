@@ -178,6 +178,34 @@ class WorkTests(unittest.TestCase):
         projects = self.ws.projects()
         self.assertCountEqual([p['path'] for p in projects], [str(self.home), str(self.root / 'msys64/home/dev')])
 
+    def test_module_cache_and_container_repositories_do_not_create_or_demote_projects(self):
+        module = self.home / 'go' / 'pkg' / 'mod' / 'github.com' / 'x' / 'lib@v1.2.3'
+        module.mkdir(parents=True)
+        (module / 'go.mod').touch()
+        server = self.home / '应用' / '服务端'
+        server.mkdir(parents=True)
+        (server / 'pom.xml').touch()
+        (server / 'go.mod').touch()
+        unity = self.root / 'Unity' / 'Sample'
+        (unity / 'ProjectSettings').mkdir(parents=True)
+        (unity / 'ProjectSettings' / 'ProjectVersion.txt').write_text('m_EditorVersion: 2022.3.0f1')
+        (self.root / 'ProjectSettings').mkdir()
+        (self.root / '.git').mkdir()
+        (self.home / '.git').mkdir()
+        with patch('workspace.Path.home', return_value=self.home):
+            rows = self.ws.projects()
+        found = {Path(r['path']): r for r in rows}
+        self.assertCountEqual(found, [server, unity])
+        self.assertEqual([found[server]['role'], found[unity]['role']], ['主项目', '主项目'])
+        self.assertCountEqual(found[server]['tags'], ['Go', 'Maven'])
+        self.assertEqual(found[unity]['tags'], ['Unity'])
+
+    def test_folder_named_like_module_cache_outside_go_path_is_still_scanned(self):
+        project = self.root / 'go' / 'services' / 'mod'
+        project.mkdir(parents=True)
+        (project / 'go.mod').touch()
+        self.assertEqual([r['path'] for r in self.ws.projects()], [str(project)])
+
     def test_metadata_search_recents_and_projects(self):
         project = self.home / '小程序'
         project.mkdir()

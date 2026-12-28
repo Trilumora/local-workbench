@@ -168,3 +168,21 @@ class ServerTests(unittest.TestCase):
                 self.app.project_index.worker.join(3)
                 self.assertEqual(scan.call_count, 2)
                 self.assertEqual(list(scan.call_args.kwargs['drives']), [self.app.ws.dev])
+
+    def test_project_created_during_scan_is_not_duplicated_under_another_case(self):
+        started, resume, created = Event(), Event(), []
+        def blocked(*, drives, progress):
+            started.set()
+            resume.wait(5)
+            return [dict(created[0], path=created[0]['path'].upper(), role='主项目', tags=['新建目录'])]
+        with patch.object(self.app.ws, 'projects', side_effect=blocked):
+            try:
+                self.app.apply('projects', {'refresh':True})
+                self.assertTrue(started.wait(2))
+                created.append(self.app.apply('new', {'kind':'project', 'name':'CaseTest'}))
+            finally:
+                resume.set()
+                self.app.project_index.worker.join(3)
+        rows = self.app.apply('projects', {})['projects']
+        self.assertCountEqual([r['path'] for r in rows], [created[0]['path']])
+        self.assertEqual(rows[0]['tags'], ['新建目录'])

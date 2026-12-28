@@ -43,8 +43,9 @@ class ProjectIndex:
             rows = self.ws.projects(drives=self.drives, progress=self.progress)
             with self.lock:
                 # A folder may have been created after the scanner already passed it.
-                paths = {r['path'] for r in rows}
-                self.rows = [r for r in self.added if r['path'] not in paths] + rows
+                # Folders created while scanning keep the entry recorded at creation time.
+                keep = {r['path'].casefold() for r in self.added}
+                self.rows = list(self.added) + [r for r in rows if r['path'].casefold() not in keep]
                 self.found = len(self.rows)
                 self.completed = time.monotonic()
         except Exception:
@@ -55,7 +56,7 @@ class ProjectIndex:
     def created(self, folder):
         row = dict(folder, role='主项目', tags=['新建目录'])
         with self.lock:
-            self.rows = [row] + [r for r in self.rows if r['path'] != row['path']]
+            self.rows = [row] + [r for r in self.rows if r['path'].casefold() != row['path'].casefold()]
             self.found = len(self.rows)
             if self.worker and self.worker.is_alive():
                 self.added.insert(0, row)
