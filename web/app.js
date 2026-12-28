@@ -34,7 +34,7 @@ const screen=$('#screen'), modal=$('#modal'), q=$('#q'), suggestions=$('#suggest
 let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastMsg='';
 let ready=false, refreshing=false, busy=false;
 let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectTyping, projectRequest=0;
-let appQuery='', appTyping;
+let appQuery='', appTyping, appScroll=0;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
 const localTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
@@ -177,10 +177,16 @@ function appsPage(){
   return pageTitle(btn('allApps','',field('external','Windows 所有应用'),'secondary'))+panel('应用启动器',
     `<label class="narrowSearch appSearch">${icon('search',16)}<input type="search" id="appSearch" aria-label="搜索应用" placeholder="搜索应用名称" value="${attr(appQuery)}" maxlength="80" autocomplete="off"></label>`+
     appPills()+`<div id="appList" role="region" tabindex="0" aria-label="应用列表，可上下滚动">${appBody(visibleApps())}</div>`+
+    (store.appWarning?`<p class="hint warm">${esc(store.appWarning)}</p>`:'')+
     `<p class="hint">列表与开始菜单一致，已排除卸载程序、网页链接和帮助文档。点击应用即可启动；点星标可将它排到首页前面，首页最多显示 10 个。</p>`,
     `<span class="hint" id="appCount">${appCount(visibleApps())}</span>`);
 }
-function apps(){screen.innerHTML=appsPage();}
+function apps(){
+  // A star click keeps the list where it was; a new filter starts at the top.
+  const keep=appScroll;
+  screen.innerHTML=appsPage();
+  $('#appList').scrollTop=keep;
+}
 function drawApps(){
   // Typing in the search box redraws only the list, so the input keeps focus.
   const list=$('#appList');if(!list)return;
@@ -355,7 +361,8 @@ async function go(target,opts={}){
     clearTimeout(projectTimer);clearTimeout(projectTyping);projectRequest++;
   }
   clearTimeout(appTyping);
-  if(target==='apps')appQuery='';
+  // A redraw while already here (for example after a brief disconnect) keeps what the user is searching for.
+  if(target==='apps'&&view!=='apps'){appQuery='';appScroll=0;}
   const id=++requestID;
   view=target;selection=opts.filter||'全部';currentPath=opts.path||'';listing=null;
   window.scrollTo(0,0);
@@ -470,7 +477,7 @@ async function act(action,value){
     case 'window': await api('window');return toast('已请求打开独立窗口');
     case 'go': return go(value);
     case 'officeApps':return go('apps',{filter:'办公'});
-    case 'filter': selection=value;return view==='apps'?apps():office();
+    case 'filter': if(view==='apps')appScroll=0;selection=value;return view==='apps'?apps():office();
     case 'browse': return go('files',{path:value});
     case 'roots': return go('files');
     case 'offset':return go('files',{path:currentPath,offset:Number(value)});
@@ -495,6 +502,7 @@ async function act(action,value){
       const kind=action==='pin'?'dir':'app',on=!store.pins[kind].includes(value);
       store.pins=await api('pin',{kind,value,on});
       toast(on?'已添加到常用项':'已取消收藏');
+      if(view==='apps')appScroll=$('#appList')?.scrollTop||0;
       if(modal.open)modal.close();render();return;
     }
     case 'example':modal.close();q.focus();q.value=value;openSuggest();return;

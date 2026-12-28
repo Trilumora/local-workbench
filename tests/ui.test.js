@@ -161,3 +161,29 @@ test('指令框按名称找到开始菜单里的应用，不用内部编号匹�
   vm.runInContext(`q.value='qq';openSuggest()`,ctx);
   assert.match(vm.runInContext('suggestions.innerHTML',ctx),/data-value="0a1b2c3d4e5f"/);
 });
+test('应用搜索经过防抖，页面显示无法读取的开始菜单条目',()=>{
+  const {actions,ctx}=setup();
+  vm.runInContext(`store={apps:[{id:'a1',name:'QQ',category:'沟通'}],pins:{app:[],dir:[]},appWarning:'开始菜单里有 2 个条目无法读取，未列入。'};view='apps';selection='全部';appQuery='';`,ctx);
+  assert.match(vm.runInContext('appsPage()',ctx),/开始菜单里有 2 个条目无法读取/);
+  const delays=[];
+  ctx.setTimeout=(fn,ms)=>delays.push(ms);
+  vm.runInContext(`drawApps=()=>events.push('drawn');`,ctx);
+  actions.input({target:{id:'appSearch',value:'QQ'}});
+  assert.deepEqual(ctx.events,[]);
+  assert.equal(vm.runInContext('appQuery',ctx),'QQ');
+  assert.deepEqual(delays,[120]);
+});
+test('应用搜索词只在重新进入应用中心时清空，星标操作保留滚动位置',async()=>{
+  const {ctx}=setup();
+  ctx.window={scrollTo(){}};
+  vm.runInContext(`store={apps:[{id:'a1',name:'QQ',category:'沟通'}],pins:{app:[],dir:[]}};view='apps';appQuery='qq';appScroll=0;
+    render=()=>events.push('render:'+appQuery);loadDocs=async()=>{};menu=()=>{};`,ctx);
+  await vm.runInContext(`go('apps')`,ctx);
+  await vm.runInContext(`go('home')`,ctx);
+  assert.equal(vm.runInContext('appQuery',ctx),'qq');
+  await vm.runInContext(`go('apps')`,ctx);
+  assert.equal(vm.runInContext('appQuery',ctx),'');
+  vm.runInContext(`$('#appList').scrollTop=140;appScroll=140;`,ctx);
+  await vm.runInContext(`act('filter','沟通')`,ctx);
+  assert.equal(vm.runInContext('appScroll',ctx),0);
+});

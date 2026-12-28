@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import server
 import machine
+import pywintypes
 
 
 class ServerTests(unittest.TestCase):
@@ -205,3 +206,25 @@ class ServerTests(unittest.TestCase):
             self.assertEqual((status, body), (200, png))
             app_icon.assert_called_once_with('QQ')
             self.assertEqual(self.call('/icon/QQ')[0], 404)
+
+    def test_icon_route_survives_a_removed_app_and_reports_unreadable_entries(self):
+        apps = {'gone': dict(id='gone', name='Gone', category='其他', path='', appid='Microsoft.Gone!App', curated=False)}
+        svg = (server.WEB / 'mark.svg').read_bytes()
+        with patch.object(self.app, 'apps', apps), patch('machine.app_icon', side_effect=pywintypes.com_error(-2147467259, 'gone', None, None)):
+            status, body = self.call('/icon/gone')
+            self.assertEqual((status, body), (200, svg))
+            self.assertEqual(self.call('/icon/unknown')[0], 404)
+            c = HTTPConnection(*self.app.server_address, timeout=12)
+            c.request('GET', '/icon/gone', headers={'Host': self.app.url[7:]})
+            cache = c.getresponse().getheader('Cache-Control')
+            c.close()
+            self.assertIn('max-age', cache)
+        warning = '开始菜单里有 2 个条目无法读取，未列入。'
+        with patch('machine.catalog', return_value=(apps, warning)):
+            other = server.make(Path(self.temp.name) / 'other', 0, drives=[Path(self.temp.name)])
+            try:
+                self.assertEqual(other.apply('start', {})['appWarning'], warning)
+                with patch('machine.catalog', return_value=(apps, '')):
+                    self.assertEqual(other.apply('refresh', {})['appWarning'], '')
+            finally:
+                other.server_close()
