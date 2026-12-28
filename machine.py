@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from threading import Lock
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import time
 import winreg
 
 import psutil
+import pythoncom
 import pywintypes
 import win32api
 import win32gui
@@ -28,6 +30,51 @@ LOCAL = Path(os.environ['LOCALAPPDATA'])
 SYS = Path(win32api.GetSystemDirectory())
 WIN = SYS.parent
 OFFICE = PROGRAMS / 'Microsoft Office/Root/Office16'
+# pywin32 takes shell SIGDN flags as a signed C long, hence the negative form.
+SIGDN_PARSING = 0x80018000 - (1 << 32)
+# Other names and Start menu ids of fixed-list applications, so they are not listed twice.
+CURATED_ALIASES = {
+    'word': ('Microsoft.Office.WORD.EXE.15', 'Microsoft Word'), 'excel': ('Microsoft.Office.EXCEL.EXE.15', 'Microsoft Excel'),
+    'powerpoint': ('Microsoft.Office.POWERPNT.EXE.15', 'Microsoft PowerPoint'), 'onenote': ('Microsoft.Office.ONENOTE.EXE.15',),
+    'weixin': ('WeChat', 'Weixin'), 'feishu': ('com.electron.Feishu', 'Lark'), 'dingtalk': ('ali.dingtalk.release',),
+    'hbuilder': ('HBuilderX',), 'wxdev': ('WeChat DevTools',), 'terminal': ('Microsoft.WindowsTerminal_8wekyb3d8bbwe!App', 'Terminal'),
+    'opencode': ('ai.opencode.desktop',), 'gitbash': ('GitForWindows.Bash',), 'edge': ('MSEdge', 'Microsoft Edge'),
+    'chrome': ('Chrome', 'Google Chrome'), 'explorer': ('Microsoft.Windows.Explorer', '文件资源管理器', 'File Explorer', 'Windows Explorer'),
+    'taskmgr': ('Task Manager',), 'resmon': ('Resource Monitor',), 'calc': ('Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', 'Calculator'),
+    'notepad': ('Microsoft.WindowsNotepad_8wekyb3d8bbwe!App',),
+}
+APP_EXTENSIONS = ('.exe', '.msc', '.com', '.cmd', '.bat')
+APP_CATEGORIES = ('办公', '沟通', 'AI 工具', '开发', '浏览器', '影音娱乐', '系统', '工具', '其他')
+# Start menu entries that are not applications: web links, uninstallers, help documents and folders.
+LINK_ID = re.compile(r'^[a-z][a-z0-9+.-]*:(?!\\)', re.I)
+NOT_APP_NAME = re.compile(r'^(卸载|uninstall|remove\b|移除)|^add a new|^help$|website|官网|\bdocs?\b|\bfaqs?\b|release notes|\bmanuals?\b|'
+                          r'\bhowto\b|\bwiki\b|sample configuration|web site|windows notes|常见问题|\breadme\b|帮助|使用说明|用户手册|使用指南|documentation', re.I)
+# Applications whose own name happens to contain a help word.
+HELP_APPS = {'获取帮助', 'get help'}
+NOT_APP_TARGET = re.compile(r'(^|[\\/])(unins\d*|uninstall|卸载[^\\/]*|setup)\.exe$|msiexec', re.I)
+# Guessed from the display name; the first matching rule wins.
+CATEGORY_RULES = (
+    ('浏览器', r'edge|chrome|firefox|browser|浏览器'),
+    ('AI 工具', r'chatgpt|codex|豆包|doubao|copilot|opencode|openidea|zcode|workbuddy|\bego\b|kimi|deepseek|通义|文心|智谱|cursor|trae|造世界'),
+    ('沟通', r'微信|weixin|wechat|(?<![a-z])qq(?![a-z])(?!音乐)|钉钉|dingtalk|飞书|feishu|discord|teams|邮件|\bmail\b|手机连接|yourphone'),
+    ('办公', r'\bword\b|excel|powerpoint|outlook|onenote|office|\bto do\b|\btodos\b|便笺|sticky notes|^access\b|microsoft access|visio|wps|日历|calendar|'
+             r'power automate|typora|notion|obsidian|语雀|wolai|xmind|mindmaster|mindmanager|draw\.io|diagrams\.net|\bpdf\b|acrobat|foxit|sumatrapdf|kindle|calibre'),
+    ('开发', r'idea|webstorm|jetbrains|hbuilder|开发者工具|navicat|apifox|\bgit\b|mysql|python|\bidle\b|tortoise|putty|pageant|terminal|终端|'
+             r'powershell|命令提示符|\bcmd\b|node|\bnvm\b|msys|vs code|visual studio|\bcode\b|\bunity\b|docker|postman|redis|mongo|\bjava\b|jdk|maven|gradle|vue|'
+             r'sublime|notepad\+\+|^hex$|heidisql|pycharm|rider|datagrip|clion|goland|phpstorm|fleet|vscode|vscodium|android studio|dbeaver|\bssms\b|'
+             r'moba|termius|vmware|virtualbox|\bwsl\b|conda|jupyter|insomnia|hoppscotch|charles|fiddler|wireshark|burp'),
+    ('影音娱乐', r'音乐|music|抖音|douyin|剪映|jianying|直播|webcast|itunes|电影|电视|zunevideo|zunemusic|\bmedia\b|xbox|wegame|game bar|游戏|solitaire|相机|camera|'
+                 r'照片|photos(?!hop)|录音|sound recorder|地图|maps|天气|weather|新闻|news|资讯|播客|podcast|视频|video|媒体|clipchamp|时钟|alarms|'
+                 r'potplayer|\bvlc\b|\bobsv?\b|kugou|酷狗|spotify|premiere|after effects|audition'),
+    ('系统', r'设置|settings|控制面板|control panel|任务管理器|task manager|注册表|regedit|windows 工具|administrative|管理|服务|事件查看器|系统配置|msconfig|'
+             r'性能监视器|资源监视器|磁盘清理|碎片整理|系统信息|内存诊断|defender|安全中心|security|备份|恢复|本地安全|防火墙|firewall|^运行$|远程桌面|'
+             r'remote desktop|快速助手|quick assist|讲述人|放大镜|屏幕键盘|语音访问|实时字幕|截图|snipping|screen sketch|字符映射表|iscsi|odbc|'
+             r'步骤记录器|获取帮助|get help|反馈中心|feedback|^入门$|任务计划'),
+    ('工具', r'snipaste|压缩|好压|haozip|\bzip\b|\brar\b|7-zip|向日葵|awesun|clash|vpn|代理|proxy|电脑管家|pc manager|lenovo|联想|dolby|英特尔|'
+             r'\bintel\b|\bhp\b|打印|print|驱动|driver|清理|clean|cinetry|everything|listary|utools|quicker|powertoys|改名|rename|字符替换|md5|校验|ftp|'
+             r'xshell|winscp|应用商店|智能引擎|onedrive|skydrive|同步|sync|光驱|画图|\bpaint\b|photoshop|illustrator|todesk|anydesk|teamviewer|rustdesk|'
+             r'迅雷|thunder|\bidm\b|网盘|baidu|dropbox|google drive|pixpin|sharex|bandizip|winrar|peazip|translucent|fancyzones|wallpaper|rainmeter|trafficmonitor'),
+)
 
 
 def disks():
@@ -113,7 +160,7 @@ def _match(pattern):
     return next(iter(sorted(PROGRAMS.glob(pattern), reverse=True)), None)
 
 
-def catalog():
+def fixed_apps():
     apps = [
         ('word','Word','办公', OFFICE/'WINWORD.EXE'), ('excel','Excel','办公', OFFICE/'EXCEL.EXE'),
         ('powerpoint','PowerPoint','办公', OFFICE/'POWERPNT.EXE'), ('weixin','微信','沟通',PROGRAMS/'Tencent/Weixin/Weixin.exe'),
@@ -132,13 +179,111 @@ def catalog():
         ('resmon','资源监视器','系统',SYS/'resmon.exe'), ('calc','计算器','系统',SYS/'calc.exe'),
         ('notepad','记事本','系统',SYS/'notepad.exe'),
     ]
-    return {key:dict(id=key, name=name, category=category, path=str(path)) for key,name,category,path in apps if path and path.is_file()}
+    return {key:dict(id=key, name=name, category=category, path=str(path), appid=None) for key,name,category,path in apps if path and path.is_file()}
+
+
+def start_entries():
+    """(name, id) of everything the Start menu lists, plus the number of entries that could not be read."""
+    pythoncom.CoInitialize()
+    try:
+        return _read_start_menu()
+    except pywintypes.com_error as error:
+        raise OSError('无法读取开始菜单里的应用') from error
+    finally:
+        pythoncom.CoUninitialize()
+
+
+def _read_start_menu():
+    root, _ = shell.SHParseDisplayName('shell:AppsFolder', 0, pythoncom.CreateBindCtx(0))
+    folder = shell.SHGetDesktopFolder().BindToObject(root, None, shell.IID_IShellFolder)
+    items = folder.EnumObjects(0, shellcon.SHCONTF_FOLDERS | shellcon.SHCONTF_NONFOLDERS)
+    rows, unreadable = [], 0
+    while True:
+        batch = items.Next(64)
+        if not batch:
+            return rows, unreadable
+        # One broken shortcut must not hide the rest of the Start menu.
+        for child in batch:
+            try:
+                rows.append((folder.GetDisplayNameOf(child, shellcon.SHGDN_NORMAL),
+                             folder.GetDisplayNameOf(child, SIGDN_PARSING)))
+            except pywintypes.com_error:
+                unreadable += 1
+
+
+def real_path(appid):
+    """Filesystem path behind a Start menu id, when it has one."""
+    guid = re.match(r'^(\{[0-9A-Fa-f-]{36}\})(\\.*)$', appid)
+    if guid:
+        try:
+            base = shell.SHGetKnownFolderPath(pywintypes.IID(guid[1]), 0, None)
+        except (pywintypes.com_error, pywintypes.error, OSError, ValueError):
+            return ''
+        return base + guid[2] if base else ''
+    return appid if re.match(r'^[A-Za-z]:\\', appid) else ''
+
+
+def app_key(name):
+    """Fold case, editions and trailing version numbers so "Navicat Premium 17.1" meets "Navicat"."""
+    key = re.sub(r'\b(premium|ultimate|community|professional|enterprise|edition|express)\b', '', name.casefold())
+    return re.sub(r'\s*v?\d+(\.\d+)*\s*$', '', key).strip()
+
+
+def is_application(name, appid, path):
+    # Links such as https://, ms-settings: or mailto: are not apps; drive paths keep their colon.
+    if LINK_ID.match(appid) or (name.casefold() not in HELP_APPS and NOT_APP_NAME.search(name)):
+        return False
+    return not path or (os.path.splitext(path)[1].lower() in APP_EXTENSIONS and not NOT_APP_TARGET.search(path))
+
+
+def app_category(name, path=''):
+    for label, pattern in CATEGORY_RULES:
+        if re.search(pattern, name, re.I):
+            return label
+    return '系统' if path.casefold().startswith(str(WIN).casefold() + '\\') else '其他'
+
+
+def build_apps(rows, curated, resolve=real_path):
+    """Fixed-list entries keep their ids, then every other Start menu application once."""
+    apps = {key: dict(item, curated=True) for key, item in curated.items()}
+    names = {app_key(item['name']) for item in apps.values()}
+    aliases = [alias for item in apps.values() for alias in CURATED_ALIASES.get(item['id'], ())]
+    paths = {item['path'].casefold() for item in apps.values() if item.get('path')}
+    found = []
+    for name, appid in rows:
+        path = resolve(appid) or ''
+        if not name or not appid or not is_application(name, appid, path) or app_key(name) in names:
+            continue
+        if path and path.casefold() in paths:
+            continue
+        if any(alias.casefold() in (name.casefold(), appid.casefold()) or app_key(alias) == app_key(name) for alias in aliases):
+            continue
+        names.add(app_key(name))
+        found.append(dict(id=hashlib.blake2s(appid.encode('utf-8'), digest_size=6).hexdigest(), name=name,
+                          category=app_category(name, path), path=path, appid=appid, curated=False))
+    found.sort(key=lambda a: (APP_CATEGORIES.index(a['category']), a['name'].casefold()))
+    return {a['id']: a for a in [*apps.values(), *found]}
+
+
+def catalog():
+    """Fixed-list entries, every other Start menu application, and a warning when some could not be read."""
+    try:
+        rows, unreadable = start_entries()
+    except OSError as error:
+        return build_apps([], fixed_apps()), f'{error}，目前只列出常用清单。'
+    warning = f'开始菜单里有 {unreadable} 个条目无法读取，未列入。' if unreadable else ''
+    return build_apps(rows, fixed_apps()), warning
 
 
 def launch(apps, key):
-    if key not in apps:
+    app = apps.get(key) if isinstance(key, str) else None
+    if not app:
         raise ValueError('找不到该应用，请刷新应用列表')
-    os.startfile(apps[key]['path'])
+    if app.get('appid'):
+        # Opens exactly what the Start menu would open; the id comes from the server's own listing.
+        subprocess.Popen([str(WIN / 'explorer.exe'), 'shell:AppsFolder\\' + app['appid']])
+    else:
+        os.startfile(app['path'])
 
 
 def reveal(path):
@@ -181,6 +326,34 @@ def icon(path):
         if not large:
             raise ValueError('无图标')
         handle = large[0]
+    return _png(handle)
+
+
+@lru_cache(maxsize=600)
+def app_icon(appid):
+    """Icon of a Start menu entry, including Store apps that have no file path."""
+    pythoncom.CoInitialize()
+    try:
+        return _start_icon(appid)
+    except pywintypes.com_error as error:
+        # The app may have been removed since the catalog was read; the caller shows the default mark.
+        raise ValueError('无图标') from error
+    finally:
+        pythoncom.CoUninitialize()
+
+
+def _start_icon(appid):
+    root, _ = shell.SHParseDisplayName('shell:AppsFolder', 0, pythoncom.CreateBindCtx(0))
+    folder = shell.SHGetDesktopFolder().BindToObject(root, None, shell.IID_IShellFolder)
+    child = folder.ParseDisplayName(0, None, appid)[1]
+    ok, details = shell.SHGetFileInfo(root + child, 0, shellcon.SHGFI_PIDL | shellcon.SHGFI_ICON | shellcon.SHGFI_LARGEICON)
+    handle = details[0] if ok else None
+    if not handle:
+        raise ValueError('无图标')
+    return _png(handle)
+
+
+def _png(handle):
     mask = color = None
     try:
         _, _, _, mask, color = win32gui.GetIconInfo(handle)

@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 import server
+import machine
+import pywintypes
 
 
 class ServerTests(unittest.TestCase):
@@ -186,3 +188,43 @@ class ServerTests(unittest.TestCase):
         rows = self.app.apply('projects', {})['projects']
         self.assertCountEqual([r['path'] for r in rows], [created[0]['path']])
         self.assertEqual(rows[0]['tags'], ['新建目录'])
+
+    def test_start_menu_apps_launch_by_listed_id_and_keep_internal_names_private(self):
+        apps = {'excel': dict(id='excel', name='Excel', category='办公', path=self.temp.name + r'\EXCEL.EXE', appid=None, curated=True),
+                '0a1b2c3d4e5f': dict(id='0a1b2c3d4e5f', name='QQ', category='沟通', path='', appid='QQ', curated=False)}
+        png = b'\x89PNG\r\n\x1a\n'
+        with patch.object(self.app, 'apps', apps), patch('machine.subprocess.Popen') as popen, patch('machine.app_icon', return_value=png) as app_icon:
+            info = json.loads(self.call('/api/start', {})[1])
+            self.assertEqual(info['apps'], [dict(id='excel', name='Excel', category='办公', curated=True),
+                                            dict(id='0a1b2c3d4e5f', name='QQ', category='沟通', curated=False)])
+            self.assertEqual(self.call('/api/app', {'id':'0a1b2c3d4e5f'})[0], 200)
+            popen.assert_called_once_with([str(machine.WIN/'explorer.exe'), 'shell:AppsFolder\\QQ'])
+            for unknown in ('QQ', 'C:\\Windows\\System32\\cmd.exe', ''):
+                self.assertEqual(self.call('/api/app', {'id':unknown})[0], 400)
+            self.assertEqual(self.call('/api/pin', {'kind':'app','value':'0a1b2c3d4e5f','on':True})[0], 200)
+            status, body = self.call('/icon/0a1b2c3d4e5f')
+            self.assertEqual((status, body), (200, png))
+            app_icon.assert_called_once_with('QQ')
+            self.assertEqual(self.call('/icon/QQ')[0], 404)
+
+    def test_icon_route_survives_a_removed_app_and_reports_unreadable_entries(self):
+        apps = {'gone': dict(id='gone', name='Gone', category='其他', path='', appid='Microsoft.Gone!App', curated=False)}
+        svg = (server.WEB / 'mark.svg').read_bytes()
+        with patch.object(self.app, 'apps', apps), patch('machine.app_icon', side_effect=pywintypes.com_error(-2147467259, 'gone', None, None)):
+            status, body = self.call('/icon/gone')
+            self.assertEqual((status, body), (200, svg))
+            self.assertEqual(self.call('/icon/unknown')[0], 404)
+            c = HTTPConnection(*self.app.server_address, timeout=12)
+            c.request('GET', '/icon/gone', headers={'Host': self.app.url[7:]})
+            cache = c.getresponse().getheader('Cache-Control')
+            c.close()
+            self.assertIn('max-age', cache)
+        warning = '开始菜单里有 2 个条目无法读取，未列入。'
+        with patch('machine.catalog', return_value=(apps, warning)):
+            other = server.make(Path(self.temp.name) / 'other', 0, drives=[Path(self.temp.name)])
+            try:
+                self.assertEqual(other.apply('start', {})['appWarning'], warning)
+                with patch('machine.catalog', return_value=(apps, '')):
+                    self.assertEqual(other.apply('refresh', {})['appWarning'], '')
+            finally:
+                other.server_close()

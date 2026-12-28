@@ -88,7 +88,7 @@ class Panel(ThreadingHTTPServer):
         self.touched = time.monotonic()
         self.stopping = Event()
         self.monitor = machine.Monitor()
-        self.apps = machine.catalog()
+        self.apps, self.appWarning = machine.catalog()
         self.device = machine.device()
         self.live_drives = drives is None
         self.places = machine.directories() if drives is None else {}
@@ -120,7 +120,7 @@ class Panel(ThreadingHTTPServer):
                 pins = ws.pins()
             except PinsUnavailable as error:
                 pins, warning = dict(dir=[], app=[]), str(error)
-            return dict(device=self.device, apps=list(self.apps.values()), pins=pins, pinWarning=warning, output=str(ws.output), dev=str(ws.dev),
+            return dict(device=self.device, apps=[{k: a[k] for k in ('id', 'name', 'category', 'curated')} for a in self.apps.values()], pins=pins, pinWarning=warning, appWarning=self.appWarning, output=str(ws.output), dev=str(ws.dev),
                         places=[dict(name=k, path=str(v)) for k,v in self.places.items()], roots=[str(p) for p in ws.dev_roots])
         if action == 'status':
             current = self.monitor.current or self.monitor.sample()
@@ -128,7 +128,7 @@ class Panel(ThreadingHTTPServer):
                 ws.drives = [Path(d['path']) for d in current['disks']]
             return current
         if action == 'refresh':
-            self.apps = machine.catalog()
+            self.apps, self.appWarning = machine.catalog()
             if self.live_drives:
                 ws.drives = [Path(d['path']) for d in machine.disks()]
             return self.apply('start', {})
@@ -185,7 +185,7 @@ class Request(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(10)
 
-    def send(self, status, body, mime='application/json; charset=utf-8'):
+    def send(self, status, body, mime='application/json; charset=utf-8', cache=False):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
@@ -195,7 +195,7 @@ class Request(BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Cross-Origin-Resource-Policy','same-origin')
-        self.send_header('Cache-Control','private, max-age=3600' if mime=='image/png' else 'no-store')
+        self.send_header('Cache-Control','private, max-age=3600' if cache or mime=='image/png' else 'no-store')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -211,14 +211,17 @@ class Request(BaseHTTPRequestHandler):
         if self.path in ASSETS:
             name, mime = ASSETS[self.path]
             return self.send(200, (WEB/name).read_bytes(), mime+'; charset=utf-8')
-        if self.path.startswith('/icon/') and self.path[6:] in self.server.apps:
-            pythoncom.CoInitialize()
-            try:
-                return self.send(200, machine.icon(self.server.apps[self.path[6:]]['path']), 'image/png')
-            except (pywintypes.error, ValueError, TypeError, OSError):
-                return self.send(200, (WEB/'mark.svg').read_bytes(), 'image/svg+xml')
-            finally:
-                pythoncom.CoUninitialize()
+        if self.path.startswith('/icon/'):
+            app = self.server.apps.get(self.path[6:])
+            if app:
+                pythoncom.CoInitialize()
+                try:
+                    return self.send(200, machine.app_icon(app['appid']) if app['appid'] else machine.icon(app['path']), 'image/png', cache=True)
+                except (pywintypes.com_error, pywintypes.error, ValueError, TypeError, OSError):
+                    # Cached briefly as well, so a missing icon is not looked up again on every redraw.
+                    return self.send(200, (WEB/'mark.svg').read_bytes(), 'image/svg+xml', cache=True)
+                finally:
+                    pythoncom.CoUninitialize()
         return self.send(404, {})
 
     def do_POST(self):
@@ -280,10 +283,13 @@ def run(base, open_window=True):
         return
     with panel:
         # First-time shell icon retrieval can fail when several worker threads race.
+        # Start menu icons are read on demand when the application page asks for them.
         for item in panel.apps.values():
+            if item['appid']:
+                continue
             try:
                 machine.icon(item['path'])
-            except (pywintypes.error, ValueError, TypeError, OSError):
+            except (pywintypes.com_error, pywintypes.error, ValueError, TypeError, OSError):
                 continue
         Thread(target=panel.monitor_loop, daemon=True).start()
         try:

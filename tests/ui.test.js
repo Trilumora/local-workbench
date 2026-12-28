@@ -129,3 +129,61 @@ test('不能直接打开的成果只定位，不重复生成副本',()=>{
     assert.match(ctx.events.pop(),/另存工作副本/);
   }
 });
+test('应用中心列出全部应用，可按分类和名称筛选',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={apps:[{id:'word',name:'Word',category:'办公',curated:true},{id:'a1',name:'QQ',category:'沟通'},{id:'a2',name:'网易云音乐',category:'影音娱乐'},{id:'a3',name:'Clash Verge',category:'工具'},{id:'a4',name:'QQ 音乐',category:'影音娱乐'}],pins:{app:['a1'],dir:[]}};view='apps';selection='全部';appQuery='';`,ctx);
+  const names=expr=>Array.from(vm.runInContext(`${expr}.map(a=>a.name)`,ctx));
+  assert.deepEqual(names('visibleApps()'),['Word','QQ','网易云音乐','Clash Verge','QQ 音乐']);
+  vm.runInContext(`appQuery='  qq '`,ctx);
+  assert.deepEqual(names('visibleApps()'),['QQ','QQ 音乐']);
+  vm.runInContext(`appQuery='';selection='已收藏'`,ctx);
+  assert.deepEqual(names('visibleApps()'),['QQ']);
+  vm.runInContext(`selection='影音娱乐'`,ctx);
+  assert.deepEqual(names('visibleApps()'),['网易云音乐','QQ 音乐']);
+  vm.runInContext(`selection='全部'`,ctx);
+  const pills=vm.runInContext('appPills()',ctx);
+  assert.deepEqual([...pills.matchAll(/data-value="([^"]+)"/g)].map(m=>m[1]),['全部','已收藏','办公','沟通','影音娱乐','工具']);
+  const html=vm.runInContext('appsPage()',ctx);
+  assert.match(html,/id="appSearch"/);
+  assert.match(html,/5 个应用/);
+  assert.match(html,/id="appList"/);
+  assert.match(html,/Windows 所有应用/);
+  vm.runInContext(`appQuery='不存在的软件'`,ctx);
+  assert.match(vm.runInContext('appsPage()',ctx),/没有匹配的应用/);
+});
+test('指令框按名称找到开始菜单里的应用，不用内部编号匹配',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`ready=true;store={apps:[{id:'0a1b2c3d4e5f',name:'QQ',category:'沟通'},{id:'idea',name:'IntelliJ IDEA',category:'开发',curated:true}],places:[],pins:{app:[],dir:[]},output:'',roots:[]};`,ctx);
+  vm.runInContext(`q.value='0a1b';openSuggest()`,ctx);
+  assert.doesNotMatch(vm.runInContext('suggestions.innerHTML',ctx),/data-action="app"/);
+  vm.runInContext(`q.value='ide';openSuggest()`,ctx);
+  assert.match(vm.runInContext('suggestions.innerHTML',ctx),/IntelliJ IDEA</);
+  vm.runInContext(`q.value='qq';openSuggest()`,ctx);
+  assert.match(vm.runInContext('suggestions.innerHTML',ctx),/data-value="0a1b2c3d4e5f"/);
+});
+test('应用搜索经过防抖，页面显示无法读取的开始菜单条目',()=>{
+  const {actions,ctx}=setup();
+  vm.runInContext(`store={apps:[{id:'a1',name:'QQ',category:'沟通'}],pins:{app:[],dir:[]},appWarning:'开始菜单里有 2 个条目无法读取，未列入。'};view='apps';selection='全部';appQuery='';`,ctx);
+  assert.match(vm.runInContext('appsPage()',ctx),/开始菜单里有 2 个条目无法读取/);
+  const delays=[];
+  ctx.setTimeout=(fn,ms)=>delays.push(ms);
+  vm.runInContext(`drawApps=()=>events.push('drawn');`,ctx);
+  actions.input({target:{id:'appSearch',value:'QQ'}});
+  assert.deepEqual(ctx.events,[]);
+  assert.equal(vm.runInContext('appQuery',ctx),'QQ');
+  assert.deepEqual(delays,[120]);
+});
+test('应用搜索词只在重新进入应用中心时清空，星标操作保留滚动位置',async()=>{
+  const {ctx}=setup();
+  ctx.window={scrollTo(){}};
+  vm.runInContext(`store={apps:[{id:'a1',name:'QQ',category:'沟通'}],pins:{app:[],dir:[]}};view='apps';appQuery='qq';appScroll=0;
+    render=()=>events.push('render:'+appQuery);loadDocs=async()=>{};menu=()=>{};`,ctx);
+  await vm.runInContext(`go('apps')`,ctx);
+  await vm.runInContext(`go('home')`,ctx);
+  assert.equal(vm.runInContext('appQuery',ctx),'qq');
+  await vm.runInContext(`go('apps')`,ctx);
+  assert.equal(vm.runInContext('appQuery',ctx),'');
+  vm.runInContext(`$('#appList').scrollTop=140;appScroll=140;`,ctx);
+  await vm.runInContext(`act('filter','沟通')`,ctx);
+  assert.equal(vm.runInContext('appScroll',ctx),0);
+});
