@@ -19,7 +19,24 @@ OPENABLE = {'.docx', '.xlsx', '.pptx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', 
 SKIP = {'node_modules', 'venv', '__pycache__', 'appdata', 'windows', 'program files', 'program files (x86)', 'programdata', 'system volume information', 'target', 'dist', 'build'}
 HIDDEN = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_SYSTEM | stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_OFFLINE
 HIDDEN_PREFIXES = ('.', '~$')
-MARKERS = [('pages.json', 'uni-app'), ('project.config.json', '微信小程序'), ('pom.xml', 'Maven'), ('build.gradle', 'Gradle'), ('build.gradle.kts', 'Gradle'), ('package.json', 'Node.js'), ('pyproject.toml', 'Python'), ('requirements.txt', 'Python'), ('go.mod', 'Go'), ('Cargo.toml', 'Rust'), ('.idea', 'IDEA'), ('.git', 'Git')]
+PROJECT_SKIP = SKIP | {'unpackage', 'site-packages', 'bower_components', 'miniprogram_npm', 'vendor',
+                       '__macosx', 'obj', 'out', 'windowsapps', '$recycle.bin', 'coverage', 'wegameapps', 'steamapps'}
+MSYS_PACKAGES = {'usr', 'mingw32', 'mingw64', 'ucrt64', 'clang64', 'clangarm64'}
+MARKERS = {
+    'pages.json': 'uni-app', 'project.config.json': '微信小程序',
+    'vue.config.js': 'Vue', 'angular.json': 'Angular', 'pom.xml': 'Maven',
+    'build.gradle': 'Gradle', 'build.gradle.kts': 'Gradle', 'settings.gradle': 'Gradle',
+    'settings.gradle.kts': 'Gradle', 'pnpm-workspace.yaml': 'pnpm', 'package.json': 'Node.js',
+    'deno.json': 'Deno', 'pyproject.toml': 'Python', 'requirements.txt': 'Python', 'pipfile': 'Python',
+    'setup.py': 'Python', 'manage.py': 'Django', 'go.mod': 'Go', 'cargo.toml': 'Rust',
+    'project.godot': 'Godot', 'pubspec.yaml': 'Dart', 'composer.json': 'PHP', 'gemfile': 'Ruby',
+    'cmakelists.txt': 'CMake', 'platformio.ini': 'PlatformIO', 'meson.build': 'Meson',
+    'package.swift': 'Swift', '.project': 'Eclipse', '.idea': 'IDEA', '.hbuilderx': 'HBuilder X',
+    '.git': 'Git', '.hg': 'Mercurial', '.svn': 'SVN',
+}
+PROJECT_SUFFIXES = {'sln': 'Visual Studio', 'slnx': 'Visual Studio', 'csproj': 'C#', 'fsproj': 'F#',
+                    'vbproj': 'VB', 'vcxproj': 'C++', 'xcodeproj': 'Xcode', 'uproject': 'Unreal'}
+PROJECT_ROLES = ('主项目', '子项目', '组件')
 
 
 class PinsUnavailable(ValueError):
@@ -163,21 +180,76 @@ class Workspace:
         result['items'] = sorted(result['items'], key=lambda e: e['mtime'], reverse=True)[:100]
         return result
 
-    def projects(self):
+    def projects(self, *, drives=None, progress=None):
+        """Inspect directory entries only. Keep nested packages and never descend into links."""
+        roots = dict.fromkeys(self.drives if drives is None else drives)
+        pending = [(p, None, False, False) for p in roots]
+        home = Path.home()
         found = []
-        for root in self.dev_roots:
+        checked = skipped = 0
+        while pending:
+            folder, info, nested, component = pending.pop()
+            checked += 1
+            if progress and checked % 256 == 0:
+                progress(checked, skipped, len(found))
+            names, extensions, children = set(), set(), []
+            msys = folder.name.casefold() in ('msys32', 'msys64')
             try:
-                for p, info in self.entries(self.folder(root)):
-                    if not stat.S_ISDIR(info.st_mode):
-                        continue
-                    tags = [tag for name, tag in MARKERS if (p / name).exists()]
-                    if tags or root == self.dev:
-                        found.append(dict(describe(p, info), tags=tags or ['新建目录']))
-                    if len(found) == 100:
-                        return found
-            except (OSError, ValueError):
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        name = entry.name.casefold()
+                        # Hidden .git and .idea are evidence at this level, never scan targets.
+                        if name in MARKERS or name in ('index.html', 'main.py', 'app.vue', 'js', 'css'):
+                            names.add(name)
+                        ext = name.rpartition('.')[2] if '.' in name else ''
+                        if ext in PROJECT_SUFFIXES or ext in ('js', 'css', 'ts'):
+                            extensions.add(ext)
+                        if name.startswith(HIDDEN_PREFIXES) or (name in PROJECT_SKIP and folder != self.dev):
+                            continue
+                        if msys and name in MSYS_PACKAGES:
+                            continue
+                        try:
+                            if not entry.is_dir(follow_symlinks=False):
+                                continue
+                            meta = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            skipped += 1
+                            continue
+                        if not visible(entry.name, meta):
+                            continue
+                        child = Path(entry.path)
+                        if child not in (self.data, self.internal) and child not in roots:
+                            children.append((child, meta, name in ('uni_modules', 'nativeplugins')))
+            except OSError:
+                skipped += 1
                 continue
-        return sorted(found, key=lambda item: item['mtime'], reverse=True)
+
+            repo = bool(names & {'.git', '.hg', '.svn'})
+            tags = [tag for key, tag in MARKERS.items() if key in names]
+            tags.extend(tag for ext, tag in PROJECT_SUFFIXES.items() if ext in extensions)
+            # A package manager may leave a manifest in the user profile or drive root.
+            if not repo and (folder == home or folder == folder.parent):
+                tags = []
+            elif not tags and not nested:
+                if 'main.py' in names:
+                    tags = ['Python']
+                elif 'app.vue' in names:
+                    tags = ['Vue']
+                elif 'index.html' in names and (names & {'js', 'css'} or extensions & {'js', 'css', 'ts'}):
+                    tags = ['Web']
+            created = folder.parent == self.dev
+            if created and not tags:
+                tags = ['新建目录']
+            if tags:
+                if repo or created:
+                    nested = component = False
+                role = '组件' if component else '子项目' if nested else '主项目'
+                found.append(dict(describe(folder, info), tags=list(dict.fromkeys(tags)), role=role))
+            for child, meta, is_component in children:
+                pending.append((child, meta, nested or bool(tags), component or is_component))
+        if progress:
+            progress(checked, skipped, len(found))
+        return sorted(found, key=lambda row: (PROJECT_ROLES.index(row['role']), -row['mtime'], row['path'].casefold()))
 
     def _new(self, name, ext, *, source=None, data=None):
         dest = self.folder(self.output if ext else self.dev)

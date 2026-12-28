@@ -104,6 +104,80 @@ class WorkTests(unittest.TestCase):
             self.ws.checked(junction)
         self.assertNotIn(str(junction), [e['path'] for e in self.ws.listing(self.home)['items']])
 
+    def test_all_projects_across_disks_and_nested_directories_without_cutoff(self):
+        outer = self.root / '其他位置' / '开发' / '同名'
+        second = self.root / '另一盘'
+        expected = set()
+        for p, marker in [(outer, '.git'), (second / '同名', 'demo.slnx'),
+                          (outer / 'api', 'POM.XML'), (outer / 'uni_modules' / '地图', 'package.json'),
+                          (outer / '独立仓库', '.git'), (self.home / '游戏', 'project.godot')]:
+            p.mkdir(parents=True)
+            (p / marker).touch()
+            expected.add(str(p))
+        for i in range(110):
+            child = outer / 'packages' / f'包{i}'
+            child.mkdir(parents=True)
+            (child / 'package.json').touch()
+            expected.add(str(child))
+        blank = self.ws.create('project', '空目录')
+        expected.add(str(blank))
+        self.ws.drives = [self.home, self.root / '其他位置', second, self.ws.base, second]
+        rows = self.ws.projects()
+        self.assertCountEqual([r['path'] for r in rows], expected)
+        by_path = {Path(r['path']): r for r in rows}
+        self.assertEqual(by_path[blank]['tags'], ['新建目录'])
+        self.assertEqual(by_path[outer / '独立仓库']['role'], '主项目')
+        self.assertEqual(by_path[outer / 'api']['role'], '子项目')
+        self.assertIn('Maven', by_path[outer / 'api']['tags'])
+        self.assertEqual(by_path[outer / 'uni_modules' / '地图']['role'], '组件')
+        self.assertEqual(rows[0]['role'], '主项目')
+
+    def test_project_scan_ignores_private_and_generated_folders_without_following_links(self):
+        keep = self.root / '资料' / '源代码'
+        keep.mkdir(parents=True)
+        (keep / '.git').mkdir()
+        (keep / 'pyproject.toml').touch()
+        (keep / 'requirements.txt').touch()
+        folders = [self.ws.data, self.ws.internal, keep / '.git', keep / '.temp', keep / 'node_modules',
+                   keep / 'unpackage', keep / 'dist', keep / 'target', keep / 'venv', keep / 'vendor']
+        for folder in folders:
+            folder.mkdir(exist_ok=True)
+            (folder / 'package.json').touch()
+        alias = self.home / '链接'
+        subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/j', str(alias), str(keep)], check=True, capture_output=True)
+        rows = self.ws.projects()
+        self.assertEqual([r['path'] for r in rows], [str(keep)])
+        self.assertCountEqual(rows[0]['tags'], ['Python', 'Git'])
+
+    def test_project_scan_continues_past_errors_and_user_level_package(self):
+        (self.home / 'package.json').touch()
+        page = self.home / '桌面' / '页面'
+        page.mkdir(parents=True)
+        (page / 'index.html').touch()
+        (page / 'site.js').touch()
+        (self.root / '不可访问').mkdir()
+        scan = os.scandir
+        def guarded(p):
+            if Path(p).name == '不可访问':
+                raise PermissionError
+            return scan(p)
+        progress = []
+        with patch('workspace.os.scandir', side_effect=guarded), patch('workspace.Path.home', return_value=self.home):
+            rows = self.ws.projects(progress=lambda *args: progress.append(args))
+        self.assertEqual([(r['path'], r['role']) for r in rows], [(str(page), '主项目')])
+        self.assertEqual(progress[-1][1:], (1, 1))
+
+    def test_dont_count_installed_assets_or_vue_source_as_separate_projects(self):
+        for name in ['WeGameApps/installed', 'msys64/usr/share', 'msys64/mingw64/lib', 'msys64/home/dev']:
+            folder = self.root / name
+            folder.mkdir(parents=True)
+            (folder / 'main.py').touch()
+        (self.home / 'package.json').touch()
+        (self.home / 'src').mkdir()
+        (self.home / 'src/App.vue').touch()
+        projects = self.ws.projects()
+        self.assertCountEqual([p['path'] for p in projects], [str(self.home), str(self.root / 'msys64/home/dev')])
+
     def test_metadata_search_recents_and_projects(self):
         project = self.home / '小程序'
         project.mkdir()
