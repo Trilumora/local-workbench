@@ -19,6 +19,33 @@ test('输入法选词的按键留给输入法',()=>{
   actions.keydown({key:'ArrowDown',isComposing:true,preventDefault(){prevented=true;}});
   assert.equal(prevented,false);
 });
+test('顶部显示独立窗口文字入口，指令也通过同一动作启动',async()=>{
+  const html=fs.readFileSync(require.resolve('../web/index.html'),'utf8');
+  assert.match(html,/data-action="window"[^>]*>[^\n]*打开[^\n]*独立窗口/);
+  const {ctx}=setup();
+  vm.runInContext(`ready=true;store={places:[],apps:[]};q.value='打开独立窗口';openSuggest()`,ctx);
+  assert.match(vm.runInContext('suggestions.innerHTML',ctx),/data-action="window"/);
+  await vm.runInContext(`api=async name=>events.push(name);act('window','')`,ctx);
+  assert.deepEqual(ctx.events,['window']);
+});
+test('本机项目默认展示完整列表，按分类、路径或标签过滤并转义文件名',()=>{
+  const {ctx}=setup();
+  ctx.rows=Array.from({length:143},(_,i)=>({name:'项目&'+i,path:`C:\\组${i}\\项目&${i}`,tags:i===142?['Git','Python']:['Maven'],role:i===142?'组件':i%2?'主项目':'子项目'}));
+  const html=vm.runInContext(`view='dev';store={places:[],apps:[],roots:[]};tools={projects:rows,environment:[],drives:['C:']};projectContent()`,ctx);
+  assert.equal(html.match(/class="projectRow"/g)?.length,143);
+  assert.match(html,/项目&amp;142/);
+  assert.doesNotMatch(html,/项目&142/);
+  assert.equal(vm.runInContext(`projectQuery='pyTHON';matchingProjects().length`,ctx),1);
+  assert.equal(vm.runInContext(`projectQuery='组142/';matchingProjects()[0].name`,ctx),'项目&142');
+  assert.equal(vm.runInContext(`projectRole='主项目';matchingProjects().length`,ctx),0);
+  assert.equal(vm.runInContext(`projectQuery='';matchingProjects().length`,ctx),71);
+  assert.match(vm.runInContext(`projectRole='组件';projectContent()`,ctx),/复制项目任务/);
+});
+test('离开开发空间后，迟到的扫描结果不再更新页面',async()=>{
+  const {ctx}=setup();
+  await vm.runInContext(`view='dev';tools={projects:[]};api=async()=>{view='office';return {projects:[{name:'旧数据'}]};};loadProjects()`,ctx);
+  assert.equal(vm.runInContext('tools.projects.length',ctx),0);
+});
 test('创建已完成时，刷新失败不会让用户重复提交',async()=>{
   const {actions,ctx}=setup();
   vm.runInContext(`api=async()=>({name:'测试.xlsx',folder:false}); fileInfo=f=>events.push('saved');
