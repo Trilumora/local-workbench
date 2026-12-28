@@ -120,7 +120,7 @@ class Panel(ThreadingHTTPServer):
                 pins = ws.pins()
             except PinsUnavailable as error:
                 pins, warning = dict(dir=[], app=[]), str(error)
-            return dict(device=self.device, apps=list(self.apps.values()), pins=pins, pinWarning=warning, output=str(ws.output), dev=str(ws.dev),
+            return dict(device=self.device, apps=[{k: a[k] for k in ('id', 'name', 'category', 'curated')} for a in self.apps.values()], pins=pins, pinWarning=warning, output=str(ws.output), dev=str(ws.dev),
                         places=[dict(name=k, path=str(v)) for k,v in self.places.items()], roots=[str(p) for p in ws.dev_roots])
         if action == 'status':
             current = self.monitor.current or self.monitor.sample()
@@ -212,9 +212,10 @@ class Request(BaseHTTPRequestHandler):
             name, mime = ASSETS[self.path]
             return self.send(200, (WEB/name).read_bytes(), mime+'; charset=utf-8')
         if self.path.startswith('/icon/') and self.path[6:] in self.server.apps:
+            app = self.server.apps[self.path[6:]]
             pythoncom.CoInitialize()
             try:
-                return self.send(200, machine.icon(self.server.apps[self.path[6:]]['path']), 'image/png')
+                return self.send(200, machine.app_icon(app['appid']) if app['appid'] else machine.icon(app['path']), 'image/png')
             except (pywintypes.error, ValueError, TypeError, OSError):
                 return self.send(200, (WEB/'mark.svg').read_bytes(), 'image/svg+xml')
             finally:
@@ -280,7 +281,10 @@ def run(base, open_window=True):
         return
     with panel:
         # First-time shell icon retrieval can fail when several worker threads race.
+        # Start menu icons are read on demand when the application page asks for them.
         for item in panel.apps.values():
+            if item['appid']:
+                continue
             try:
                 machine.icon(item['path'])
             except (pywintypes.error, ValueError, TypeError, OSError):

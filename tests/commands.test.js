@@ -42,6 +42,13 @@ test('打开已有位置与新建目录分开处理',()=>{
   assert.deepEqual(match('创建项目目录',sample),{type:'new',value:'project'});
   assert.deepEqual(match('请帮我打开文档',sample),{type:'folder',value:'D:\\文档'});
 });
+test('开始菜单里的应用按名称启动',()=>{
+  const sample={...data,apps:[...data.apps,{id:'0a1b2c3d4e5f',name:'QQ'},{id:'9f8e7d6c5b4a',name:'网易云音乐'},{id:'1a2b3c4d5e6f',name:'Clash Verge'}]};
+  assert.deepEqual(match('打开QQ',sample),{type:'app',value:'0a1b2c3d4e5f'});
+  assert.deepEqual(match('启动 网易云音乐',sample),{type:'app',value:'9f8e7d6c5b4a'});
+  assert.deepEqual(match('打开 clash verge',sample),{type:'app',value:'1a2b3c4d5e6f'});
+  assert.equal(match('打开QQ音乐',sample),null);
+});
 test('磁盘和绝对目录在本机浏览，并可准备对话任务',()=>{
   assert.deepEqual(match('打开 C 盘',data),{type:'folder',value:'C:\\'});
   assert.deepEqual(match('进入 C:\\Dev\\My App',data),{type:'folder',value:'C:\\Dev\\My App'});

@@ -34,6 +34,7 @@ const screen=$('#screen'), modal=$('#modal'), q=$('#q'), suggestions=$('#suggest
 let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastMsg='';
 let ready=false, refreshing=false, busy=false;
 let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectTyping, projectRequest=0;
+let appQuery='', appTyping;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
 const localTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
@@ -159,9 +160,33 @@ function monitor(){
   updateTime();
 }
 function pills(items){return `<div class="pills">${items.map(s=>btn('filter',s,esc(s),s===selection?'current':'')).join('')}</div>`;}
-function apps(){
-  const filtered=store.apps.filter(a=>selection==='全部'||a.category===selection||selection==='已收藏'&&store.pins.app.includes(a.id));
-  screen.innerHTML=pageTitle(btn('allApps','',field('external','Windows 所有应用'),'secondary'))+panel('应用启动器',pills(['全部','已收藏','开发','办公','沟通','浏览器','系统'])+`<p class="hint">点击应用即可启动。点星标可将它排到首页前面，首页最多显示 10 个。</p><div class="catalog">${appButtons(filtered,true)}</div>`+(!filtered.length?empty('暂无收藏，点应用右侧的星标添加') :''),`<span class="hint">本机常用软件 · ${store.apps.length} 个</span>`);
+const appOrder=['办公','沟通','AI 工具','开发','浏览器','影音娱乐','系统','工具','其他'];
+function visibleApps(){
+  const term=appQuery.trim().toLowerCase();
+  return store.apps.filter(a=>(selection==='全部'||a.category===selection||selection==='已收藏'&&store.pins.app.includes(a.id))&&(!term||a.name.toLowerCase().includes(term)));
+}
+function appPills(){
+  const present=new Set(store.apps.map(a=>a.category));
+  return pills(['全部','已收藏',...appOrder.filter(c=>present.has(c))]);
+}
+function appBody(list){
+  return `<div class="catalog">${appButtons(list,true)}</div>`+(list.length?'':empty(selection==='已收藏'&&!appQuery.trim()?'暂无收藏，点应用右侧的星标添加':'没有匹配的应用'));
+}
+const appCount=list=>list.length===store.apps.length?`${store.apps.length} 个应用`:`${list.length} / ${store.apps.length} 个应用`;
+function appsPage(){
+  return pageTitle(btn('allApps','',field('external','Windows 所有应用'),'secondary'))+panel('应用启动器',
+    `<label class="narrowSearch appSearch">${icon('search',16)}<input type="search" id="appSearch" aria-label="搜索应用" placeholder="搜索应用名称" value="${attr(appQuery)}" maxlength="80" autocomplete="off"></label>`+
+    appPills()+`<div id="appList" role="region" tabindex="0" aria-label="应用列表，可上下滚动">${appBody(visibleApps())}</div>`+
+    `<p class="hint">列表与开始菜单一致，已排除卸载程序、网页链接和帮助文档。点击应用即可启动；点星标可将它排到首页前面，首页最多显示 10 个。</p>`,
+    `<span class="hint" id="appCount">${appCount(visibleApps())}</span>`);
+}
+function apps(){screen.innerHTML=appsPage();}
+function drawApps(){
+  // Typing in the search box redraws only the list, so the input keeps focus.
+  const list=$('#appList');if(!list)return;
+  const shown=visibleApps();
+  list.innerHTML=appBody(shown);
+  $('#appCount').textContent=appCount(shown);
 }
 function projectRow(f){
   const role=f.role||'主项目';
@@ -215,7 +240,7 @@ function dev(){
   const list=panel('本机项目 <span id="projectCount" aria-live="polite"></span>',controls+
     `<div id="projectList" role="region" tabindex="0" aria-label="本机项目列表，可上下滚动"></div><div id="scanState" class="hint" role="status"></div>`,btn('rescan','',field('refresh','重新扫描'),'more'),'projectPanel');
   const roots=panel('常用开发目录',`<div class="locations">${store.roots.map(p=>place(p,label(p),'folder')).join('')}</div><p class="hint">项目列表按 Git、Maven、Node.js 等标记递归扫描本地磁盘。隐藏、系统、链接、脱机、常见依赖和构建目录会跳过。</p>`);
-  const apps=panel('开发工具',`<div class="quickApps strip">${appButtons(store.apps.filter(a=>a.category==='开发'))}</div>`,more('apps'));
+  const apps=panel('开发工具',`<div class="quickApps strip">${appButtons(store.apps.filter(a=>a.category==='开发'&&a.curated))}</div>`,more('apps'));
   const env=panel('开发环境',`<div id="environment">${environmentRows()}</div>`,btn('refresh','',field('refresh','检测'),'more'));
   screen.innerHTML=pageTitle(btn('new','project',field('plus','新建项目'),'primary'))+
     `<div class="homeGrid topAlign"><div class="stack">${list}${roots}</div><div class="stack">${apps}${env}</div></div>`;
@@ -329,6 +354,8 @@ async function go(target,opts={}){
     projectScroll=$('#projectList')?.scrollTop||0;
     clearTimeout(projectTimer);clearTimeout(projectTyping);projectRequest++;
   }
+  clearTimeout(appTyping);
+  if(target==='apps')appQuery='';
   const id=++requestID;
   view=target;selection=opts.filter||'全部';currentPath=opts.path||'';listing=null;
   window.scrollTo(0,0);
@@ -378,7 +405,7 @@ function openSuggest(){
     items+=choice(k==='folder'?'browse':k,plan.value,{window:'external',folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
   }
   if(text){
-    items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
+    items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.curated&&a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
     items+=store.places.filter(d=>d.name.includes(text)&&d.path!==plan?.value).slice(0,2).map(p=>choice('browse',p.path,'folder',p.name,'进入目录')).join('');
     const draft=choice('draft',text,'send','将这条指令交给对话','复制后发送');
     const task=!plan&&(/^(请|帮我|把|将|整理|汇总|检查|分析|编写|开发|生成|新建|创建)/.test(text)||text.length>100);
@@ -510,7 +537,13 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('change',e=>{if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}});
 // Long lists are rebuilt in one pass after a pause in typing, instead of once per keystroke.
-document.addEventListener('input',e=>{if(e.target.id==='projectSearch'){projectQuery=e.target.value;clearTimeout(projectTyping);projectTyping=setTimeout(()=>{if(view==='dev')drawProjects();},120);}});
+document.addEventListener('input',e=>{
+  if(e.target.id==='projectSearch'){
+    projectQuery=e.target.value;clearTimeout(projectTyping);projectTyping=setTimeout(()=>{if(view==='dev')drawProjects();},120);
+  }else if(e.target.id==='appSearch'){
+    appQuery=e.target.value;clearTimeout(appTyping);appTyping=setTimeout(()=>{if(view==='apps')drawApps();},120);
+  }
+});
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;
