@@ -13,6 +13,13 @@ test('区分检索、新建、系统监控',()=>{
   assert.deepEqual(match('新建表格',data),{type:'new',value:'xlsx'});
   assert.deepEqual(match('查看内存',data),{type:'go',value:'monitor'});
 });
+test('检索指令必须包含关键词，否则转到输入框',()=>{
+  for(const command of ['搜索','查找','搜一下','搜文件','找文件','搜','搜索：','查找 : ']){
+    assert.deepEqual(match(command,data),{type:'searchPrompt',value:''});
+  }
+  assert.deepEqual(match('搜索：合同',data),{type:'search',value:'合同'});
+  assert.deepEqual(match('搜文件 预算',data),{type:'search',value:'预算'});
+});
 test('复杂指令不会自动执行',()=>{
   assert.equal(match('打开Excel然后发给同事',data),null);
   assert.equal(match('帮我汇总这两个文件',data),null);

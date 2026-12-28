@@ -8,8 +8,8 @@ function match(input,data) {
   let q=input.trim();
   if (!q) return null;
   const result=(type,value)=>({type,value});
-  const s=q.match(/^(?:搜索|查找|搜一下|搜文件|找文件|搜)\s*[:：]?\s*(.+)$/i);
-  if (s) return result('search',s[1].trim());
+  const s=q.match(/^(?:搜索|查找|搜一下|搜文件|找文件|搜)\s*[:：]?\s*(.*)$/i);
+  if (s) return s[1].trim()?result('search',s[1].trim()):result('searchPrompt','');
   const prefix=/^(?:请帮我|帮我|请)?(?:打开|启动|进入|查看|看看|切换到)/;
   const open=prefix.test(q);
   const raw=q.replace(prefix,'').trim();

@@ -52,9 +52,9 @@ function toast(text) {
   const el=$('#toast'); el.textContent=text; el.hidden=false; clearTimeout(timer);
   timer=setTimeout(()=>el.hidden=true,3400);
 }
-function notice(msg='') {
+function notice(msg='',retry='重新连接') {
   const a=$('#alert'); a.hidden=!msg;
-  a.innerHTML=esc(msg)+(msg?btn('refresh','', '重新连接','more'):'');
+  a.innerHTML=esc(msg)+(msg?btn('refresh','',retry,'more'):'');
 }
 async function api(name,data={}) {
   let r;
@@ -231,10 +231,23 @@ function newFile(kind){
 function fileInfo(f,completed=''){
   if(!f)throw Error('列表已更新，请重新选择文件');
   const saved=parent(f.path).toLowerCase()===store.output.toLowerCase();
-  const opening=saved&&f.openable;
-  const main=f.folder?btn('browse',f.path,field('folder','进入目录'),'primary'):opening?btn('edit',f.path,field('external','打开成果'),'primary'):f.copyable?btn('copy',f.path,field('copy','另存工作副本'),'primary'):'';
-  const tip=f.folder?'可将项目路径带到对话中，说明后续开发要求。':opening?'这是办公成果目录中的文件，打开后可继续编辑。':f.copyable?'工作副本另存到“办公成果”。原件与已有同名副本均保留。':'该类型可定位和复制路径。工作台不会运行文件中的代码。';
-  show(completed||(f.folder?'文件夹操作':'文件操作'),`<div class="fileSummary">${fileMark(f)}<div><b>${esc(f.name)}</b><p class="path">${esc(f.path)}</p></div></div><p class="hint">${f.folder?'文件夹':readable(f.size)} · ${stamp(f.mtime)} ${localTime(f.mtime)}</p><p class="explain">${tip}</p><div class="actionList">${btn('folder',f.path,field('folder','资源管理器定位'),'secondary')}${btn('clip',f.path,field('copy','复制路径'),'secondary')}${btn('assign',f.path,field('send','交给对话处理'),'secondary')}${f.folder?pinDir(f.path):''}</div><div class="buttons">${btn('close','','关闭','secondary')}${main}</div>`);
+  let main='', locate=btn('folder',f.path,field('folder','资源管理器定位'),'secondary');
+  let tip='该类型可定位和复制路径。工作台不会运行文件中的代码。';
+  if(f.folder){
+    main=btn('browse',f.path,field('folder','进入目录'),'primary');
+    tip='可将项目路径带到对话中，说明后续开发要求。';
+  }else if(saved && f.openable){
+    main=btn('edit',f.path,field('external','打开成果'),'primary');
+    tip='这是办公成果目录中的文件，打开后可继续编辑。';
+  }else if(saved){
+    main=btn('folder',f.path,field('folder','定位成果'),'primary');
+    locate='';
+    tip='文件已在“办公成果”中，可在资源管理器中定位并选择打开方式。';
+  }else if(f.copyable){
+    main=btn('copy',f.path,field('copy','另存工作副本'),'primary');
+    tip='工作副本另存到“办公成果”。原件与已有同名副本均保留。';
+  }
+  show(completed||(f.folder?'文件夹操作':'文件操作'),`<div class="fileSummary">${fileMark(f)}<div><b>${esc(f.name)}</b><p class="path">${esc(f.path)}</p></div></div><p class="hint">${f.folder?'文件夹':readable(f.size)} · ${stamp(f.mtime)} ${localTime(f.mtime)}</p><p class="explain">${tip}</p><div class="actionList">${locate}${btn('clip',f.path,field('copy','复制路径'),'secondary')}${btn('assign',f.path,field('send','交给对话处理'),'secondary')}${f.folder?pinDir(f.path):''}</div><div class="buttons">${btn('close','','关闭','secondary')}${main}</div>`);
 }
 function updateTime(){
   const sample=$('#sampleTime');if(sample)sample.textContent=localTime(statusData.time);
@@ -290,8 +303,8 @@ function openSuggest(){
   const choice=(type,val,ico,title,hint)=>btn(type,val,icon(ico,17)+`<b class="clip">${esc(title)}</b><small>${esc(hint)}</small>`,'choice');
   let items='';
   if(plan){
-    const k=plan.type, names={folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',new:'新建'};
-    items+=choice(k==='folder'?'browse':k,plan.value,{folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',new:'plus'}[k],text,names[k]);
+    const k=plan.type, names={folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',searchPrompt:'输入关键词',new:'新建'};
+    items+=choice(k==='folder'?'browse':k,plan.value,{folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
   }
   if(text){
     items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
@@ -299,10 +312,12 @@ function openSuggest(){
     const draft=choice('draft',text,'send','将这条指令交给对话','复制后发送');
     const task=!plan&&(/^(请|帮我|把|将|整理|汇总|检查|分析|编写|开发|生成|新建|创建)/.test(text)||text.length>100);
     if(task)items=draft+items;
-    if(plan?.type!=='search'&&text.length<=100)items+=choice('search',text,'search',`查找「${text}」`,'常用目录');
+    if(!['search','searchPrompt'].includes(plan?.type)&&text.length<=100)items+=choice('search',text,'search',`查找「${text}」`,'常用目录');
     if(!task)items+=draft;
   } else{
-    items='<p class="hint">快捷指令</p>'+choice('browse',store.places.find(p=>p.name==='下载')?.path||store.output,'download','打开下载目录','文件管理')+choice('go','monitor','monitor','查看内存','系统监控')+choice('new','xlsx','plus','新建表格','办公空间')+choice('assign','','send','准备对话任务','复制后发送');
+    const downloads=store.places.find(p=>p.name==='下载');
+    const first=downloads?choice('browse',downloads.path,'download','打开下载目录','文件管理'):choice('go','files','files','浏览本地目录','文件管理');
+    items='<p class="hint">快捷指令</p>'+first+choice('go','monitor','monitor','查看内存','系统监控')+choice('new','xlsx','plus','新建表格','办公空间')+choice('assign','','send','准备对话任务','复制后发送');
   }
   suggestions.innerHTML=items; suggestions.hidden=false;
 }
@@ -318,7 +333,7 @@ async function init(reload=false){
   refreshing=true;
   try{
     const [info,m]=await Promise.all([api(reload?'refresh':'start'),api('status')]);
-    store=info;statusData=m;ready=true;notice();
+    store=info;statusData=m;ready=true;notice(info.pinWarning,'重新读取');
     await go(view,{filter:selection,path:currentPath,search:listing?.search,offset:listing?.offset});
     if(reload)toast('数据已刷新');
   }catch(err){notice(err.message);}
@@ -360,6 +375,7 @@ async function act(action,value){
     case 'roots': return go('files');
     case 'offset':return go('files',{path:currentPath,offset:Number(value)});
     case 'search':return go('files',{search:value});
+    case 'searchPrompt':await go('files');$('#localSearch input')?.focus();return;
     case 'app':await api('app',{id:value});return toast('已请求启动 '+(store.apps.find(a=>a.id===value)?.name||'应用'));
     case 'folder':await api('folder',{path:value});return toast('已请求资源管理器定位');
     case 'tool':await api('tool',{name:value});return toast('已请求定位 '+value);

@@ -18,19 +18,26 @@ COPYABLE = DOCS | {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'}
 OPENABLE = {'.docx', '.xlsx', '.pptx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.webp'}
 SKIP = {'node_modules', 'venv', '__pycache__', 'appdata', 'windows', 'program files', 'program files (x86)', 'programdata', 'system volume information', 'target', 'dist', 'build'}
 HIDDEN = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_SYSTEM | stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_OFFLINE
+HIDDEN_PREFIXES = ('.', '~$')
 MARKERS = [('pages.json', 'uni-app'), ('project.config.json', '微信小程序'), ('pom.xml', 'Maven'), ('build.gradle', 'Gradle'), ('build.gradle.kts', 'Gradle'), ('package.json', 'Node.js'), ('pyproject.toml', 'Python'), ('requirements.txt', 'Python'), ('go.mod', 'Go'), ('Cargo.toml', 'Rust'), ('.idea', 'IDEA'), ('.git', 'Git')]
+
+
+class PinsUnavailable(ValueError):
+    """Preserve an unreadable favorites file until it can be restored."""
 
 
 def valid_name(text):
     s = text.strip()
-    if (not s or len(s) > 80 or s.startswith('.') or s.endswith('.') or Path(s).is_reserved()
+    if s.startswith(HIDDEN_PREFIXES):
+        raise ValueError('名称不能以“.”或“~$”开头，这类项目会被隐藏')
+    if (not s or len(s) > 80 or s.endswith('.') or Path(s).is_reserved()
             or re.search(r'[\\/:*?"<>|\x00-\x1f]', s)):
         raise ValueError('名称不合法，请输入 1–80 个字符，不含路径或特殊符号')
     return s
 
 
 def visible(name, info):
-    return not name.startswith(('.', '~$')) and not info.st_file_attributes & HIDDEN
+    return not name.startswith(HIDDEN_PREFIXES) and not info.st_file_attributes & HIDDEN
 
 
 def describe(p, info=None):
@@ -79,9 +86,11 @@ class Workspace:
             raise ValueError('请选择文件夹')
         return p
 
-    def entries(self, folder):
+    def entries(self, folder, *, deadline=None):
         with os.scandir(folder) as listing:
             for entry in listing:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError('已达到搜索时间上限')
                 try:
                     info = entry.stat(follow_symlinks=False)
                     if not visible(entry.name, info):
@@ -112,14 +121,16 @@ class Workspace:
         stop = time.monotonic() + seconds
         partial = False
         while queue:
+            if time.monotonic() >= stop:
+                return dict(items=items, partial=True)
             folder, level = queue.popleft()
             if folder in seen:
                 continue
             seen.add(folder)
             try:
-                for p, st in self.entries(self.folder(folder)):
+                for p, st in self.entries(self.folder(folder), deadline=stop):
                     budget -= 1
-                    if budget < 0 or time.monotonic() > stop:
+                    if budget < 0 or time.monotonic() >= stop:
                         return dict(items=items, partial=True)
                     if stat.S_ISDIR(st.st_mode):
                         if p.name.casefold() not in SKIP:
@@ -135,6 +146,8 @@ class Workspace:
                         items.append(describe(p, st))
                         if len(items) >= limit:
                             return dict(items=items, partial=True)
+            except TimeoutError:
+                return dict(items=items, partial=True)
             except (ValueError, OSError):
                 partial = True
         return dict(items=items, partial=partial)
@@ -216,10 +229,21 @@ class Workspace:
 
     def pins(self):
         p = self.data / '收藏.json'
-        if not p.exists():
+        try:
+            obj = json.loads(self.checked(p, private=True).read_text(encoding='utf-8-sig'))
+            if not isinstance(obj, dict):
+                raise ValueError
+            for key in ('dir', 'app'):
+                values = obj.get(key)
+                if not isinstance(values, list) or len(values) > 40 or not all(isinstance(v, str) for v in values):
+                    raise ValueError
+            pins = {key: obj[key] for key in ('dir', 'app')}
+            json.dumps(pins, ensure_ascii=False).encode('utf-8')
+            return pins
+        except FileNotFoundError:
             return dict(dir=[], app=[])
-        obj = json.loads(self.checked(p, private=True).read_text(encoding='utf-8'))
-        return {key: [v for v in obj[key] if isinstance(v, str)][:40] for key in ('dir','app')}
+        except (OSError, ValueError, RecursionError) as error:
+            raise PinsUnavailable('暂时无法读取收藏，已保留原文件。请检查“工作台数据”里的“收藏.json”，修复后刷新。') from error
 
     def pin(self, kind, value, enabled):
         if kind not in ('dir','app') or not isinstance(enabled, bool):

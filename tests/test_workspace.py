@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from workspace import Workspace
 
@@ -72,6 +73,27 @@ class WorkTests(unittest.TestCase):
         for p in (self.home.parent.parent, self.home / '..' / self.source.name, Path('abc'), Path(r'\\server\share')):
             with self.assertRaises(ValueError):
                 self.ws.checked(p)
+
+    def test_new_items_cannot_have_a_hidden_office_prefix(self):
+        for kind in ('project', 'docx', 'xlsx', 'pptx'):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                self.ws.create(kind, '  ~$临时文件')
+        self.assertFalse(list(self.ws.dev.iterdir()))
+        self.assertFalse(list(self.ws.output.iterdir()))
+
+    def test_search_does_not_open_new_directories_after_deadline(self):
+        with patch('workspace.time.monotonic', return_value=10), patch.object(self.ws, 'folder', wraps=self.ws.folder) as opened:
+            result = self.ws._walk([self.home], seconds=0)
+            opened.assert_not_called()
+        self.assertEqual(result, {'items': [], 'partial': True})
+
+    def test_hidden_entries_also_count_toward_search_time(self):
+        hidden = self.home / '测试'
+        hidden.mkdir()
+        for i in range(5):
+            (hidden / f'.test{i}').touch()
+        with patch('workspace.time.monotonic', side_effect=[0, 0, 0, 10, 10]):
+            self.assertEqual(self.ws._walk([hidden], seconds=1), {'items': [], 'partial': True})
 
     def test_directory_junction_excluded(self):
         junction = self.home / '外接目录'

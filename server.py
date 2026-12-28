@@ -10,7 +10,7 @@ import time
 import pythoncom
 import pywintypes
 import machine
-from workspace import Workspace, OPENABLE, describe
+from workspace import Workspace, OPENABLE, PinsUnavailable, describe
 
 PORT = 48731
 HOST = '127.0.0.1'
@@ -56,7 +56,12 @@ class Panel(ThreadingHTTPServer):
     def apply(self, action, obj):
         ws = self.ws
         if action == 'start':
-            return dict(device=self.device, apps=list(self.apps.values()), pins=ws.pins(), output=str(ws.output), dev=str(ws.dev),
+            warning = ''
+            try:
+                pins = ws.pins()
+            except PinsUnavailable as error:
+                pins, warning = dict(dir=[], app=[]), str(error)
+            return dict(device=self.device, apps=list(self.apps.values()), pins=pins, pinWarning=warning, output=str(ws.output), dev=str(ws.dev),
                         places=[dict(name=k, path=str(v)) for k,v in self.places.items()], roots=[str(p) for p in ws.dev_roots])
         if action == 'status':
             current = self.monitor.current or self.monitor.sample()

@@ -55,6 +55,28 @@ class ServerTests(unittest.TestCase):
         for name, obj in [('other', {}), ('app', {'id':'unknown'}), ('folder', {'path':'..'}), ('new',{'kind':'project','name':'a:b'}), ('edit', {'path':str(Path(__file__))})]:
             self.assertEqual(self.call('/api/'+name, obj)[0], 400)
 
+    def test_unreadable_pins_do_not_block_dashboard_or_get_replaced(self):
+        path = self.app.ws.data / '收藏.json'
+        self.addCleanup(path.unlink, missing_ok=True)
+        for raw in (b'{', b'{"app":[]}', b'{"app":"word","dir":[]}', b'{"app":[1],"dir":[]}', b'\xff'):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                for action in ('start', 'refresh'):
+                    code, data = self.call('/api/' + action, {})
+                    self.assertEqual(code, 200)
+                    info = json.loads(data)
+                    self.assertTrue(info['apps'])
+                    self.assertEqual(info['pins'], {'dir': [], 'app': []})
+                    self.assertIn('收藏.json', info['pinWarning'])
+                code, msg = self.call('/api/pin', {'kind':'dir','value':str(self.app.ws.output),'on':True})
+                self.assertEqual(code, 400)
+                self.assertIn('收藏.json', json.loads(msg)['error'])
+                self.assertEqual(path.read_bytes(), raw)
+        path.write_text('{"dir":[],"app":["word"]}', encoding='utf-8')
+        recovered = json.loads(self.call('/api/refresh', {})[1])
+        self.assertEqual(recovered['pins']['app'], ['word'])
+        self.assertFalse(recovered.get('pinWarning'))
+
     def test_create_and_locate(self):
         status, data = self.call('/api/new', {'kind':'xlsx','name':'测试'})
         self.assertEqual(status, 200)
