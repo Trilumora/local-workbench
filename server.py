@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.client import HTTPConnection
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import json
 import os
 import time
@@ -19,6 +19,64 @@ ASSETS = {'/': ('index.html','text/html'), '/style.css': ('style.css','text/css'
           '/app.js': ('app.js','text/javascript'), '/commands.js': ('commands.js','text/javascript'),
           '/mark.svg': ('mark.svg','image/svg+xml')}
 HEALTH = b'LocalWorkbench/1'
+
+
+class ProjectIndex:
+    """One on-demand scan per service; readers keep the last complete list during refresh."""
+    def __init__(self, ws):
+        self.ws = ws
+        self.lock = Lock()
+        self.worker = None
+        self.drives = None
+        self.rows = []
+        self.added = []
+        self.completed = 0
+        self.error = ''
+        self.checked = self.skipped = self.found = 0
+
+    def progress(self, checked, skipped, found):
+        with self.lock:
+            self.checked, self.skipped, self.found = checked, skipped, found
+
+    def scan(self):
+        try:
+            rows = self.ws.projects(drives=self.drives, progress=self.progress)
+            with self.lock:
+                # A folder may have been created after the scanner already passed it.
+                # Folders created while scanning keep the entry recorded at creation time.
+                keep = {r['path'].casefold() for r in self.added}
+                self.rows = list(self.added) + [r for r in rows if r['path'].casefold() not in keep]
+                self.found = len(self.rows)
+                self.completed = time.monotonic()
+        except Exception:
+            with self.lock:
+                self.error = '扫描中断，已保留原列表。请重新扫描。'
+                self.completed = time.monotonic()
+
+    def created(self, folder):
+        row = dict(folder, role='主项目', tags=['新建目录'])
+        with self.lock:
+            self.rows = [row] + [r for r in self.rows if r['path'].casefold() != row['path'].casefold()]
+            self.found = len(self.rows)
+            if self.worker and self.worker.is_alive():
+                self.added.insert(0, row)
+
+    def snapshot(self, refresh=False):
+        with self.lock:
+            drives = tuple(self.ws.drives)
+            busy = self.worker is not None and self.worker.is_alive()
+            if not busy and (refresh or self.drives != drives or time.monotonic() - self.completed > 300):
+                if self.drives != drives:
+                    self.rows = []
+                self.drives = drives
+                self.checked = self.skipped = self.found = 0
+                self.error = ''
+                self.added = []
+                self.worker = Thread(target=self.scan, daemon=True, name='project-scan')
+                self.worker.start()
+                busy = True
+            return dict(projects=self.rows, scanning=busy, checked=self.checked, skipped=self.skipped,
+                        found=self.found, scanError=self.error, drives=[str(p) for p in self.drives])
 
 
 class Panel(ThreadingHTTPServer):
@@ -39,6 +97,7 @@ class Panel(ThreadingHTTPServer):
                             machine.dev_roots() if drives is None else [])
         self.places['办公成果'] = self.ws.output
         self.places['新建项目'] = self.ws.dev
+        self.project_index = ProjectIndex(self.ws)
 
     def monitor_loop(self):
         while not self.stopping.is_set():
@@ -74,7 +133,13 @@ class Panel(ThreadingHTTPServer):
                 ws.drives = [Path(d['path']) for d in machine.disks()]
             return self.apply('start', {})
         if action == 'projects':
-            return dict(projects=ws.projects(), environment=machine.environment())
+            result = self.project_index.snapshot(refresh=obj.get('refresh') is True)
+            if obj.get('poll') is True:
+                if result['scanning']:
+                    del result['projects']
+            else:
+                result['environment'] = machine.environment()
+            return result
         if action == 'recent':
             return ws.recent()
         if action == 'list':
@@ -86,7 +151,10 @@ class Panel(ThreadingHTTPServer):
                 raise ValueError('找不到应用')
             return ws.pin(obj['kind'], obj['value'], obj['on'])
         if action == 'new':
-            return describe(ws.create(obj['kind'], obj['name']))
+            item = describe(ws.create(obj['kind'], obj['name']))
+            if item['folder']:
+                self.project_index.created(item)
+            return item
         if action == 'copy':
             return describe(ws.copy(obj['path']))
         if action == 'edit':

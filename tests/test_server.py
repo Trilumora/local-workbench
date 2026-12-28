@@ -1,6 +1,6 @@
 from http.client import HTTPConnection
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 import json
 import tempfile
 import unittest
@@ -111,3 +111,78 @@ class ServerTests(unittest.TestCase):
         with patch('machine.subprocess.Popen') as launch:
             self.assertEqual(self.call('/api/allApps', {})[0], 200)
             self.assertEqual(launch.call_args.args[0][-1],'shell:AppsFolder')
+
+    def test_window_uses_workbench_url(self):
+        with patch('machine.window') as window:
+            self.assertEqual(self.call('/api/window', {})[0], 200)
+            window.assert_called_once_with(self.app.url + '/')
+
+    def test_project_scan_is_shared_does_not_block_and_refreshes_on_request(self):
+        started, resume = Event(), Event()
+        def blocked(*, drives, progress):
+            self.assertEqual(list(drives), [Path(self.temp.name)])
+            progress(512, 1, 1)
+            started.set()
+            resume.wait(5)
+            return [dict(name='源代码', path='src', tags=['Git'], role='主项目')]
+        with patch.object(self.app.ws, 'projects', side_effect=blocked) as scan:
+            try:
+                first = json.loads(self.call('/api/projects', {'refresh':True})[1])
+                self.assertTrue(first['scanning'])
+                self.assertTrue(started.wait(2))
+                current = json.loads(self.call('/api/projects', {'refresh':True})[1])
+                self.assertEqual(current['checked'], 512)
+                self.assertEqual(current['skipped'], 1)
+                self.assertEqual(current['found'], 1)
+                self.assertEqual(self.call('/api/status', {})[0], 200)
+                self.assertEqual(scan.call_count, 1)
+                new = json.loads(self.call('/api/new', {'kind':'project', 'name':'新代码'})[1])
+                self.assertIn(new['path'], [r['path'] for r in self.app.apply('projects', {})['projects']])
+            finally:
+                resume.set()
+                self.app.project_index.worker.join(3)
+            ready = self.app.apply('projects', {})
+            self.assertFalse(ready['scanning'])
+            self.assertCountEqual([r['name'] for r in ready['projects']], ['源代码', '新代码'])
+            self.assertEqual(scan.call_count, 1)
+            self.app.apply('projects', {'refresh':True})
+            self.app.project_index.worker.join(3)
+            self.assertEqual(scan.call_count, 2)
+
+    def test_failed_scan_retains_previous_results_and_allows_retry(self):
+        with patch.object(self.app.ws, 'projects', side_effect=[[{'name':'保留','path':'saved'}], OSError(), []]):
+            for problem, count in [(False, 1), (True, 1), (False, 0)]:
+                self.app.apply('projects', {'refresh':True})
+                self.app.project_index.worker.join(3)
+                result = self.app.apply('projects', {})
+                self.assertFalse(result['scanning'])
+                self.assertEqual(bool(result['scanError']), problem)
+                self.assertEqual(len(result['projects']), count)
+
+    def test_project_cache_follows_available_drives(self):
+        with patch.object(self.app.ws, 'projects', return_value=[]) as scan:
+            self.app.apply('projects', {'refresh':True})
+            self.app.project_index.worker.join(3)
+            with patch.object(self.app.ws, 'drives', [self.app.ws.dev]):
+                self.app.apply('projects', {})
+                self.app.project_index.worker.join(3)
+                self.assertEqual(scan.call_count, 2)
+                self.assertEqual(list(scan.call_args.kwargs['drives']), [self.app.ws.dev])
+
+    def test_project_created_during_scan_is_not_duplicated_under_another_case(self):
+        started, resume, created = Event(), Event(), []
+        def blocked(*, drives, progress):
+            started.set()
+            resume.wait(5)
+            return [dict(created[0], path=created[0]['path'].upper(), role='主项目', tags=['新建目录'])]
+        with patch.object(self.app.ws, 'projects', side_effect=blocked):
+            try:
+                self.app.apply('projects', {'refresh':True})
+                self.assertTrue(started.wait(2))
+                created.append(self.app.apply('new', {'kind':'project', 'name':'CaseTest'}))
+            finally:
+                resume.set()
+                self.app.project_index.worker.join(3)
+        rows = self.app.apply('projects', {})['projects']
+        self.assertCountEqual([r['path'] for r in rows], [created[0]['path']])
+        self.assertEqual(rows[0]['tags'], ['新建目录'])

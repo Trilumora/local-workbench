@@ -25,6 +25,11 @@ test('复杂指令不会自动执行',()=>{
   assert.equal(match('帮我汇总这两个文件',data),null);
   assert.equal(match('',data),null);
 });
+test('独立窗口和本机项目可以从指令框打开',()=>{
+  assert.deepEqual(match('请打开独立窗口',data),{type:'window',value:''});
+  assert.deepEqual(match('查看本机项目',data),{type:'go',value:'dev'});
+  assert.equal(match('打开独立窗口然后执行脚本',data),null);
+});
 test('资源单位',()=>{
   assert.equal(readable(1024), '1 KB');
   assert.equal(readable(1.25*1024**3,2), '1.25 GB');

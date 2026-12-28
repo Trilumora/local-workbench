@@ -33,6 +33,7 @@ const defaults=['weixin','feishu','word','excel','powerpoint','hbuilder','idea',
 const screen=$('#screen'), modal=$('#modal'), q=$('#q'), suggestions=$('#suggest');
 let store, statusData, timer, view='home', selection='全部', currentPath='', listing, docList, tools, requestID=0, sort='name', lastMsg='';
 let ready=false, refreshing=false, busy=false;
+let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectTyping, projectRequest=0;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
 const localTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
@@ -163,14 +164,80 @@ function apps(){
   screen.innerHTML=pageTitle(btn('allApps','',field('external','Windows 所有应用'),'secondary'))+panel('应用启动器',pills(['全部','已收藏','开发','办公','沟通','浏览器','系统'])+`<p class="hint">点击应用即可启动。点星标可将它排到首页前面，首页最多显示 10 个。</p><div class="catalog">${appButtons(filtered,true)}</div>`+(!filtered.length?empty('暂无收藏，点应用右侧的星标添加') :''),`<span class="hint">本机常用软件 · ${store.apps.length} 个</span>`);
 }
 function projectRow(f){
-  return `<div class="projectRow">${btn('browse',f.path,`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><b class="clip">${esc(f.name)}</b><small class="clip">${esc(f.path)}</small></span>`,'fileMain',f.path)}<span class="tags">${f.tags.slice(0,2).map(s=>`<span>${esc(s)}</span>`).join('')}</span>${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
+  const role=f.role||'主项目';
+  const name=`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><span class="projectName"><b class="clip">${esc(f.name)}</b><small>${esc(role)}</small></span><small class="clip">${esc(f.path)}</small></span>`;
+  const tags=`<span class="tags" title="${attr(f.tags.join(' · '))}">${f.tags.slice(0,2).map(s=>`<span>${esc(s)}</span>`).join('')}</span>`;
+  return `<div class="projectRow">${btn('browse',f.path,name,'fileMain',f.path)}${tags}${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
+}
+function matchingProjects(){
+  const term=projectQuery.trim().toLowerCase().replaceAll('/','\\');
+  return (tools?.projects||[]).filter(f=>(projectRole==='全部'||(f.role||'主项目')===projectRole)&&
+    (!term||[f.name,f.path,...f.tags].some(s=>s.toLowerCase().includes(term))));
+}
+function projectContent(rows=matchingProjects()){
+  if(rows.length)return rows.map(projectRow).join('');
+  const all=tools?.projects||[];
+  // During a rescan the previous list stays visible, so an empty result then means "no match".
+  if(!tools||(tools.scanning&&!all.length))return empty('正在识别本机项目，可继续使用工作台…');
+  return empty(tools.scanError?'暂时无法读取项目列表':all.length?'没有匹配项，请调整分类或关键词。':'尚未识别到项目，可先新建项目目录。');
+}
+function drawProjects(scroll=0){
+  const rows=matchingProjects(), all=tools?.projects||[], list=$('#projectList');
+  $('#projectCount').textContent=rows.length===all.length?`${all.length} 项`:`${rows.length} / ${all.length} 项`;
+  for(const b of document.querySelectorAll('#projectFilters button')){
+    const role=b.dataset.value;
+    b.setAttribute('aria-pressed',role===projectRole);
+    b.querySelector('span').textContent=role==='全部'?all.length:all.filter(f=>(f.role||'主项目')===role).length;
+  }
+  list.innerHTML=projectContent(rows);
+  list.scrollTop=scroll;
+}
+function scanState(){
+  const running=!tools||tools.scanning, state=$('#scanState');
+  const scope=tools?.drives?.map(d=>/^.:\\?$/.test(d)?'本地磁盘 '+d.slice(0,2):d).join('、')||'本地磁盘';
+  const skipped=tools?.skipped?` · ${tools.skipped} 个目录未能读取`:'';
+  state.textContent=tools?.scanError||(running?`正在扫描 ${scope} · 已检查 ${tools?.checked||0} 个目录`:`${scope} · 已检查 ${tools.checked} 个目录${skipped}`);
+  state.classList.toggle('warm',!!tools?.scanError);
+  const button=$('[data-action="rescan"]');
+  // Polling runs several times a second. Keep the focused button's node, and use aria-disabled rather than
+  // disabled so that keyboard focus is not thrown off the button that started the scan.
+  if((button.getAttribute('aria-disabled')==='true')!==running){
+    if(running)button.setAttribute('aria-disabled','true');else button.removeAttribute('aria-disabled');
+    button.innerHTML=field('refresh',running?'扫描中':'重新扫描');
+  }
+}
+function environmentRows(){
+  return (tools?.environment||[]).map(e=>`<div class="env"><i class="dot"></i><b>${esc(e.name)}</b><span>${esc(e.version||'已检测到')}</span>${mini('tool',e.name,'folder','定位程序')}${mini('clip',e.path,'copy','复制程序路径')}</div>`).join('');
 }
 function dev(){
-  const content=tools?tools.projects.map(projectRow).join('')||empty('尚未识别到项目，可先新建项目目录。'):empty('正在识别项目…');
-  const env=tools?tools.environment.map(e=>`<div class="env"><i class="dot"></i><b>${esc(e.name)}</b><span>${esc(e.version||'已检测到')}</span>${mini('tool',e.name,'folder','定位程序')}${mini('clip',e.path,'copy','复制程序路径')}</div>`).join(''):'';
+  const controls=`<label class="narrowSearch">${icon('search',16)}<input type="search" id="projectSearch" aria-label="筛选本机项目" placeholder="搜索项目名称、路径或技术类型" value="${attr(projectQuery)}" maxlength="260" autocomplete="off"></label>
+    <div id="projectFilters" role="group" aria-label="项目分类">${['全部','主项目','子项目','组件'].map(role=>btn('projectRole',role,role+'<span></span>')).join('')}</div>`;
+  const list=panel('本机项目 <span id="projectCount" aria-live="polite"></span>',controls+
+    `<div id="projectList" role="region" tabindex="0" aria-label="本机项目列表，可上下滚动"></div><div id="scanState" class="hint" role="status"></div>`,btn('rescan','',field('refresh','重新扫描'),'more'),'projectPanel');
+  const roots=panel('常用开发目录',`<div class="locations">${store.roots.map(p=>place(p,label(p),'folder')).join('')}</div><p class="hint">项目列表按 Git、Maven、Node.js 等标记递归扫描本地磁盘。隐藏、系统、链接、脱机、常见依赖和构建目录会跳过。</p>`);
+  const apps=panel('开发工具',`<div class="quickApps strip">${appButtons(store.apps.filter(a=>a.category==='开发'))}</div>`,more('apps'));
+  const env=panel('开发环境',`<div id="environment">${environmentRows()}</div>`,btn('refresh','',field('refresh','检测'),'more'));
   screen.innerHTML=pageTitle(btn('new','project',field('plus','新建项目'),'primary'))+
-    panel('开发工具',`<div class="quickApps strip">${appButtons(store.apps.filter(a=>a.category==='开发'))}</div>`,more('apps'))+
-    `<div class="homeGrid topAlign"><div class="stack">${panel('本机项目',content,`<span class="hint">${tools?.projects.length||0} 个项目</span>`)}${panel('项目位置',`<div class="locations">${store.roots.map(p=>place(p,label(p),'folder')).join('')}</div><p class="hint">按目录下一级的 Git、Java、Node.js 等项目标记识别。</p>`)}</div>${panel('开发环境',env,btn('refresh','',field('refresh','检测'),'more'))}</div>`;
+    `<div class="homeGrid topAlign"><div class="stack">${list}${roots}</div><div class="stack">${apps}${env}</div></div>`;
+  drawProjects(projectScroll);scanState();
+}
+async function loadProjects(refresh=false){
+  clearTimeout(projectTimer);
+  const id=++projectRequest;
+  if(refresh&&tools){tools={...tools,scanning:true,scanError:''};if(view==='dev')scanState();}
+  async function read(poll){
+    if(id!==projectRequest||view!=='dev')return;
+    let data;
+    try{data=await api('projects',poll?{poll:true}:{refresh});}
+    catch(err){data={scanning:false,scanError:err.message,projects:tools?.projects||[]};}
+    if(id!==projectRequest||view!=='dev')return;
+    tools={...tools,...data};
+    if(data.environment)$('#environment').innerHTML=environmentRows();
+    if(data.projects)drawProjects($('#projectList').scrollTop);
+    scanState();
+    if(tools.scanning)projectTimer=setTimeout(()=>read(true),650);
+  }
+  await read(false);
 }
 function office(){
   const templates=['docx','xlsx','pptx'].map(k=>btn('new',k,fileMark({ext:k})+`<span><b>${categories[k][0]}</b><small>${categories[k][1]}</small></span>`+icon('plus',17),'template')).join('');
@@ -219,7 +286,8 @@ function help(){
     <div class="examples">${['打开下载目录','查看内存','搜索 合同','新建表格','开发环境','最近文档'].map(t=>btn('example',t,t,'secondary')).join('')}</div>
     <h3>在这里操作</h3><p class="explain">应用点一下就能启动。文件列表按名称搜索，点击文件可定位、复制路径或另存副本。打开原件所在的目录后，手动操作仍会作用于原文件。</p>
     <h3>在对话里交代任务</h3><p class="explain">例如“把这两份表按客户汇总”。从文件操作中复制带路径的任务，粘贴到当前对话并发送。</p>
-    <h3>本机运行</h3><p class="explain">资源约每 3 秒采样，显示本机实测数据。仅在当前电脑运行，关闭全部工作台窗口后约 4 分钟退出。再次使用请双击启动工作台.cmd。</p><div class="buttons">${btn('assign','',field('send','准备对话任务'),'secondary')}${btn('close','','知道了','primary')}</div>`);
+    <h3>开发空间</h3><p class="explain">上下滚动查看本机项目，可按名称、路径或技术类型筛选。新增、移动项目后点“重新扫描”。工作台只查看文件名和目录信息。</p>
+    <h3>本机运行</h3><p class="explain">点右上角“独立窗口”或双击桌面“本机工作台”即可启动。资源约每 3 秒采样，关闭全部窗口后约 4 分钟退出。</p><div class="buttons">${btn('assign','',field('send','准备对话任务'),'secondary')}${btn('close','','知道了','primary')}</div>`);
 }
 function newFile(kind){
   const [name,format]=categories[kind];
@@ -257,6 +325,10 @@ function render(){
 }
 async function go(target,opts={}){
   menu(false);hideSuggest();if(modal.open)modal.close();
+  if(view==='dev'){
+    projectScroll=$('#projectList')?.scrollTop||0;
+    clearTimeout(projectTimer);clearTimeout(projectTyping);projectRequest++;
+  }
   const id=++requestID;
   view=target;selection=opts.filter||'全部';currentPath=opts.path||'';listing=null;
   window.scrollTo(0,0);
@@ -273,9 +345,7 @@ async function go(target,opts={}){
   }
   render();
   if(target==='home'||target==='office')await loadDocs(id);
-  if(target==='dev'){
-    const data=await api('projects');if(requestID!==id)return;tools=data;dev();
-  }
+  if(target==='dev')await loadProjects(!!opts.rescan);
 }
 async function loadDocs(id){
   const data=await api('recent');if(id!==requestID)return;
@@ -288,7 +358,8 @@ async function afterSave(f,heading){
   const id=requestID;
   try{
     if(view==='dev'&&f.folder){
-      const data=await api('projects');if(id===requestID){tools=data;dev();}
+      projectQuery='';projectRole='全部';$('#projectSearch').value='';$('#projectList').scrollTop=0;
+      await loadProjects();
     }else if(!f.folder && (view==='home'||view==='office'))await loadDocs(id);
     else if(view==='files' && currentPath && parent(f.path).toLowerCase()===currentPath.toLowerCase() && !listing?.search){
       const data=await api('list',{path:currentPath,sort,offset:listing?.offset||0});
@@ -303,8 +374,8 @@ function openSuggest(){
   const choice=(type,val,ico,title,hint)=>btn(type,val,icon(ico,17)+`<b class="clip">${esc(title)}</b><small>${esc(hint)}</small>`,'choice');
   let items='';
   if(plan){
-    const k=plan.type, names={folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',searchPrompt:'输入关键词',new:'新建'};
-    items+=choice(k==='folder'?'browse':k,plan.value,{folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
+    const k=plan.type, names={window:'打开独立窗口',folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',searchPrompt:'输入关键词',new:'新建'};
+    items+=choice(k==='folder'?'browse':k,plan.value,{window:'external',folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
   }
   if(text){
     items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
@@ -334,7 +405,7 @@ async function init(reload=false){
   try{
     const [info,m]=await Promise.all([api(reload?'refresh':'start'),api('status')]);
     store=info;statusData=m;ready=true;notice(info.pinWarning,'重新读取');
-    await go(view,{filter:selection,path:currentPath,search:listing?.search,offset:listing?.offset});
+    await go(view,{filter:selection,path:currentPath,search:listing?.search,offset:listing?.offset,rescan:reload});
     if(reload)toast('数据已刷新');
   }catch(err){notice(err.message);}
   finally{refreshing=false;}
@@ -367,6 +438,8 @@ async function act(action,value){
     case 'close': return modal.close();
     case 'help': return help();
     case 'refresh': return init(true);
+    case 'rescan': if(tools?.scanning)return; return loadProjects(true);
+    case 'projectRole': projectRole=value;return drawProjects();
     case 'window': await api('window');return toast('已请求打开独立窗口');
     case 'go': return go(value);
     case 'officeApps':return go('apps',{filter:'办公'});
@@ -436,6 +509,8 @@ document.addEventListener('submit',async e=>{
   }
 });
 document.addEventListener('change',e=>{if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}});
+// Long lists are rebuilt in one pass after a pause in typing, instead of once per keystroke.
+document.addEventListener('input',e=>{if(e.target.id==='projectSearch'){projectQuery=e.target.value;clearTimeout(projectTyping);projectTyping=setTimeout(()=>{if(view==='dev')drawProjects();},120);}});
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;
