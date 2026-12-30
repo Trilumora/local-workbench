@@ -27,6 +27,12 @@ function match(input,data) {
   for (const key of Object.keys(shortcuts)) if(shortcuts[key].includes(q)) return result('go',key);
   const dir=data.places.find(p=>p.name===q.replace(/(文件夹|目录)$/,''));
   if(dir) return result('folder',dir.path);
+  // Scenes run by name, or with a short verb in front: "开始上班".
+  if (Array.isArray(data.scenes)) {
+    const key=s=>String(s.name||'').replace(/\s/g,'').toLowerCase();
+    const hit=data.scenes.find(s=>key(s)&&[key(s),...['开始','执行','运行','开始场景','执行场景','运行场景'].map(prefix=>prefix+key(s))].includes(q));
+    if(hit) return result('scene',hit.name);
+  }
   const aliases={ppt:'powerpoint',微信开发工具:'wxdev',谷歌浏览器:'chrome',浏览器:'edge',资源管理器:'explorer',任务管理器:'taskmgr',命令行:'terminal'};
   const app=data.apps.find(a=>a.id===q || a.id===aliases[q] || a.name.toLowerCase().replace(/\s/g,'')===q);
   return app ? result('app',app.id) : null;

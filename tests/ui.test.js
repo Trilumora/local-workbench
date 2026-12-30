@@ -31,7 +31,7 @@ test('顶部显示独立窗口文字入口，指令也通过同一动作启动',
 test('本机项目默认展示完整列表，按分类、路径或标签过滤并转义文件名',()=>{
   const {ctx}=setup();
   ctx.rows=Array.from({length:143},(_,i)=>({name:'项目&'+i,path:`C:\\组${i}\\项目&${i}`,tags:i===142?['Git','Python']:['Maven'],role:i===142?'组件':i%2?'主项目':'子项目'}));
-  const html=vm.runInContext(`view='dev';store={places:[],apps:[],roots:[]};tools={projects:rows,environment:[],drives:['C:']};projectContent()`,ctx);
+  const html=vm.runInContext(`view='dev';store={places:[],apps:[],roots:[],pins:{project:[]},ides:[]};tools={projects:rows,environment:[],drives:['C:']};projectContent()`,ctx);
   assert.equal(html.match(/class="projectRow"/g)?.length,143);
   assert.match(html,/项目&amp;142/);
   assert.doesNotMatch(html,/项目&142/);
@@ -186,4 +186,70 @@ test('应用搜索词只在重新进入应用中心时清空，星标操作保�
   vm.runInContext(`$('#appList').scrollTop=140;appScroll=140;`,ctx);
   await vm.runInContext(`act('filter','沟通')`,ctx);
   assert.equal(vm.runInContext('appScroll',ctx),0);
+});
+test('首页列出常用项目和一键场景，项目行带星标与开发工具按钮',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={apps:[],places:[],pins:{app:[],dir:[],project:['C:\\\\dev\\\\wms']},ides:[{id:'idea',name:'IntelliJ IDEA'}],scenes:[{name:'上班',steps:[{type:'app',value:'weixin'}]}],sceneWarning:''};`,ctx);
+  const projects=vm.runInContext(`projectsPanel()`,ctx);
+  assert.match(projects,/常用项目/);
+  assert.match(projects,/wms/);
+  assert.match(projects,/data-action="ideOpen"/);
+  assert.match(projects,/data-action="pinProject"[^>]*aria-label="取消常用项目"/);
+  const scenes=vm.runInContext(`scenesPanel()`,ctx);
+  assert.match(scenes,/data-action="scene" data-value="上班"/);
+  assert.match(scenes,/data-action="scenes"/);
+  vm.runInContext(`store.scenes=[];store.sceneWarning='场景文件无法读取'`,ctx);
+  assert.match(vm.runInContext(`scenesPanel()`,ctx),/场景文件无法读取/);
+  vm.runInContext(`store.pins.project=[]`,ctx);
+  assert.match(vm.runInContext(`projectsPanel()`,ctx),/在开发空间给项目点星标/);
+  const row=vm.runInContext(`projectRow({name:'wms',path:'C:\\\\dev\\\\wms',tags:['Git'],role:'主项目'})`,ctx);
+  assert.match(row,/data-action="ideOpen"/);
+  assert.match(row,/data-action="pinProject"[^>]*aria-label="设为常用项目"/);
+  vm.runInContext(`store.ides=[]`,ctx);
+  assert.doesNotMatch(vm.runInContext(`projectsPanel()`,ctx),/data-action="ideOpen"/);
+});
+test('运行场景和切换常用项目调用对应接口',async()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={pins:{project:['C:\\\\a']},apps:[],ides:[]};api=async (name,data)=>{events.push([name,data]);return name==='sceneRun'?{ok:true,count:2,failed:[]}:store.pins;};toast=m=>events.push(m);render=()=>{};`,ctx);
+  await vm.runInContext(`act('scene','上班')`,ctx);
+  await vm.runInContext(`act('pinProject','C:\\\\b')`,ctx);
+  await vm.runInContext(`act('pinProject','C:\\\\a')`,ctx);
+  assert.equal(JSON.stringify(ctx.events),JSON.stringify([['sceneRun',{name:'上班'}],'已启动「上班」：2 项',['pin',{kind:'project',value:'C:\\b',on:true}],'已加到常用项目',['pin',{kind:'project',value:'C:\\a',on:false}],'已从常用项目移除']));
+});
+test('粘贴文件把剪贴板里的路径追加到任务文本并去重',async()=>{
+  const {ctx}=setup();
+  vm.runInContext(`api=async name=>({items:[{path:'C:\\\\a\\\\b.txt'},{path:'C:\\\\a\\\\c.txt'}]});toast=m=>events.push(m);`,ctx);
+  const task=vm.runInContext(`$('#task')`,ctx);
+  task.value='请帮我处理：\nC:\\a\\b.txt\n';
+  await vm.runInContext(`pasteFiles()`,ctx);
+  assert.equal(task.value,'请帮我处理：\nC:\\a\\b.txt\nC:\\a\\c.txt');
+});
+test('任务弹窗提供粘贴文件按钮，空剪贴板给出提示',async()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={output:'成果'};show=(t,h)=>events.push(h);`,ctx);
+  vm.runInContext(`assignment('')`,ctx);
+  assert.match(ctx.events.pop(),/data-action="clipFiles"/);
+  vm.runInContext(`api=async()=>({items:[]});toast=m=>events.push(m);`,ctx);
+  await vm.runInContext(`act('clipFiles','')`,ctx);
+  assert.match(ctx.events.pop(),/剪贴板里没有文件/);
+});
+test('场景管理弹窗列出已有场景，表单只列常用应用并随搜索扩展',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={apps:[{id:'word',name:'Word',curated:true},{id:'x1',name:'QQ音乐'}],places:[{name:'桌面',path:'C:\\\\Users\\\\a\\\\Desktop'}],output:'C:\\\\o',dev:'C:\\\\d',pins:{app:[],dir:[],project:['C:\\\\dev\\\\wms']},ides:[],scenes:[{name:'上班',steps:[{type:'app',value:'word'},{type:'folder',value:'C:\\\\o'}]}]};show=(t,h)=>events.push([t,h]);`,ctx);
+  vm.runInContext(`scenesDialog()`,ctx);
+  const [title,list]=ctx.events.pop();
+  assert.equal(title,'一键场景');
+  assert.match(list,/data-action="sceneForm"/);
+  assert.match(list,/data-action="sceneDelete" data-value="上班"/);
+  vm.runInContext(`sceneForm('上班')`,ctx);
+  const [,form]=ctx.events.pop();
+  assert.match(form,/id="sceneForm"/);
+  assert.match(form,/data-type="app" data-value="word" checked/);
+  assert.match(form,/data-type="folder" data-value="C:[^"]*Desktop"/);
+  assert.match(form,/data-type="folder" data-value="C:\\o" checked/);
+  assert.match(form,/data-type="folder" data-value="C:[^"]*wms"/);
+  assert.doesNotMatch(form,/QQ音乐/);
+  vm.runInContext(`sceneTerm='qq';sceneAppRows()`,ctx);
+  assert.match(vm.runInContext(`sceneAppRows()`,ctx),/QQ音乐/);
+  assert.doesNotMatch(vm.runInContext(`sceneAppRows()`,ctx),/>Word</);
 });
