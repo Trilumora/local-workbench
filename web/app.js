@@ -47,10 +47,14 @@ function btn(action,value,body,cls='',title='') {
 }
 const mini=(action,value,i,label,cls='')=>btn(action,value,icon(i,17),'mini '+cls,label);
 const more=(target,label='查看全部')=>btn('go',target,label+icon('right',14),'more');
-const buddy=(size=44)=>`<svg class="buddy" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><use href="#buddy"/></svg>`;
-const empty=text=>`<div class="empty">${buddy()}<span>${esc(text)}</span></div>`;
+// Glass illustrations for empty lists, drawn in code in the style of the reference screens.
+const art={
+  plane:`<svg class="art" viewBox="0 0 140 90" aria-hidden="true"><defs><linearGradient id="artPlane" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".98"/><stop offset="1" stop-color="#cfe0ff" stop-opacity=".9"/></linearGradient><linearGradient id="artTrail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7fe9cf" stop-opacity="0"/><stop offset="1" stop-color="#4fd6b8" stop-opacity=".95"/></linearGradient></defs><path d="M6 64C40 72 70 52 100 38" fill="none" stroke="url(#artTrail)" stroke-width="10" stroke-linecap="round" opacity=".55"/><path d="M92 12 134 27 104 51Z" fill="url(#artPlane)" stroke="#fff" stroke-opacity=".95"/><path d="M92 12 104 51 98 66Z" fill="#b7cbf3" opacity=".9"/><path d="M104 51 134 27 110 45Z" fill="#e8efff"/><circle cx="22" cy="26" r="5" fill="#fff" opacity=".8"/><circle cx="126" cy="66" r="3.5" fill="#fff" opacity=".8"/></svg>`,
+  cards:`<svg class="art" viewBox="0 0 140 96" aria-hidden="true"><defs><linearGradient id="artMint" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c2f6e6" stop-opacity=".98"/><stop offset="1" stop-color="#5eddc0" stop-opacity=".85"/></linearGradient><linearGradient id="artWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".98"/><stop offset="1" stop-color="#dbe6f7" stop-opacity=".9"/></linearGradient></defs><g transform="rotate(-9 42 66)"><rect x="18" y="32" width="46" height="60" rx="9" fill="url(#artWhite)" stroke="#fff" stroke-opacity=".95"/></g><g transform="rotate(10 100 66)"><rect x="80" y="32" width="46" height="60" rx="9" fill="url(#artWhite)" stroke="#fff" stroke-opacity=".95"/></g><rect x="48" y="20" width="48" height="68" rx="10" fill="url(#artMint)" stroke="#fff" stroke-opacity=".98"/><rect x="57" y="34" width="30" height="4" rx="2" fill="#fff" opacity=".95"/><rect x="57" y="43" width="20" height="4" rx="2" fill="#fff" opacity=".7"/><path d="M72 58l4 4 8-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 4v22" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M97 5h19l-5 5 5 5H97z" fill="#3ecfae"/></svg>`
+};
+const empty=(text,kind='')=>`<div class="empty">${kind?art[kind]:''}<span>${esc(text)}</span></div>`;
 const panel=(name,content,extra='',cls='')=>`<section class="box ${cls}"><div class="boxTitle"><h2>${name}</h2>${extra}</div>${content}</section>`;
-const field=(i,name)=>`<span class="inline">${icon(i,16)}${name}</span>`;
+const field=(i,name)=>`<span class="inline">${icon(i,16)}<span class="label">${name}</span></span>`;
 const attr=(s)=>esc(s).replaceAll('`','&#96;');
 const label=p=>store.places.find(d=>d.path===p)?.name || baseName(p);
 function toast(text) {
@@ -73,19 +77,28 @@ async function api(name,data={}) {
 function menu(open){document.body.classList.toggle('expanded',open);}
 function buildNav(){
   const links=Object.keys(pages);
-  const row=k=>btn('go',k,icon(k)+pages[k],`navitem ${view===k?'selected':''}`);
+  const row=k=>btn('go',k,`<span class="navTile">${icon(k)}</span><span class="navText">${pages[k]}</span>${view===k?'<span class="navChevron">›</span>':''}`,`navitem ${view===k?'selected':''}`);
   $('#nav').innerHTML=links.slice(0,3).map(row).join('')+`<div class="navtitle">工作空间</div>`+links.slice(3).map(row).join('');
   $('#mobileNav').innerHTML=links.map(k=>btn('go',k,pages[k].slice(k==='home'?2:0,k==='home'?4:2),view===k?'selected':'')).join('');
   const paths=[...new Set([...store.pins.dir,...store.places.slice(0,3).map(d=>d.path),store.output])].slice(0,8);
-  $('#links').innerHTML=`<div class="navtitle">快捷访问 ${mini('go','files','plus','添加收藏夹')}</div>`+paths.map(p=>btn('browse',p,icon(placeIcons[label(p)]||'folder',17)+`<span class="clip">${esc(label(p))}</span>`,'navitem',p)).join('');
-  $('#computer').innerHTML=`<span class="pcIcon">${icon('desktop',20)}</span><div><b>${esc(store.device.os)}</b><small><i class="dot"></i>本机连接正常</small></div>`;
+  $('#links').innerHTML=`<div class="navtitle">我的工作区 ${mini('go','files','plus','添加收藏夹')}</div>`+paths.map(p=>btn('browse',p,`<span class="navTile small">${icon(placeIcons[label(p)]||'folder',16)}</span><span class="clip">${esc(label(p))}</span>`,'navitem',p)).join('');
+  $('#computer').innerHTML=`<span class="pcIcon">${icon('desktop',20)}</span><div><b>${esc(store.device.os)}</b><small><i class="dot"></i>本机连接正常</small></div><span class="navChevron">›</span>`;
+  // The page title and a one-line description live in the top bar, as in the reference layout.
+  const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
+  $('#pageHeadingTitle').textContent=pages[view];
+  $('#pageHeadingSub').textContent=(view==='home'?date+' · ':'')+pageSubs[view];
   document.title=pages[view]+' · 本机工作台';
 }
+const pageSubs={home:'资源、应用与最近文档',monitor:'CPU、内存、磁盘与网络实时采样',apps:'与开始菜单同步的本机应用',dev:'项目、开发工具与环境',office:'办公模板与最近文档',files:'本地磁盘、收藏与搜索'};
+let headerActions='';
 function pageTitle(actions=''){
-  const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
-  return `<div class="pageTitle"><div><h1>${pages[view]}</h1>${view==='home'?`<span class="date">${date}</span>${buddy(34)}`:''}</div><div class="headingActions">${actions}</div></div>`;
+  // Page actions belong to the top bar next to the global buttons; the content starts with its cards.
+  headerActions=actions;
+  const slot=$('#pageActions');
+  if(slot)slot.innerHTML=actions;
+  return '';
 }
-const live=()=>`<span class="live"><i class="dot"></i>实时更新 <span id="sampleTime"></span></span>`;
+const live=()=>`<span class="live"><i class="dot"></i><span class="liveText">实时更新</span> <span id="sampleTime"></span></span>`;
 function graph(values,key,color) {
   if (values.length<2) return '';
   const min=key==='mem'?Math.max(0,Math.min(...values)-2):0;
@@ -95,19 +108,29 @@ function graph(values,key,color) {
   return `<svg class="trend" viewBox="0 0 112 42" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="g${key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".24"/><stop offset="1" stop-color="${color}" stop-opacity=".015"/></linearGradient></defs><path d="${line}V42H0Z" fill="url(#g${key})"/><path d="${line}" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" fill="none"/></svg>`;
 }
 const pct=n=>`${+n.toFixed(1)}<em>%</em>`;
+// "Compared with a minute ago" chip, like the reference stat cards; rising usage is the unwelcome direction.
+function trendChip(values, risingIsGood=false){
+  if(!values||values.length<20)return '';
+  const delta=values[values.length-1]-values[0], size=Math.abs(delta);
+  if(size<1)return '';
+  const up=delta>0, good=risingIsGood?up:!up;
+  return `<span class="trendChip ${good?'good':'bad'}" title="较 1 分钟前">${up?'↑':'↓'} ${size>=10?Math.round(size):size.toFixed(1)}%</span>`;
+}
 function metrics(){
   const {memory:m,disks:[d],net,history:h,cpu}=statusData;
   const rate=readable(net.down).split(' ');
-  const chip=(k,title,col,n,desc,svg)=>btn('go','monitor',`<div style="--ink:${col}"><div class="sensor">${icon(k,17)}${title}</div><div class="reading">${n}</div><div class="detail">${desc}</div>${svg}</div>`,'metric box');
-  return chip('cpu','CPU 占用','#416dff',pct(cpu),`${store.device.cores} 核 · ${store.device.logical} 线程`,graph(h.cpu,'cpu','#4677ff'))+
-    chip('memory','内存占用','#9061e8',pct(m.percent),`${readable(m.used)} / ${readable(m.total)}`,graph(h.memory,'mem','#9366ec'))+
-    chip('disk',`磁盘 ${d?esc(d.path.slice(0,2)):''}`,'#079a85',d?pct(d.percent):'—',d?`可用 ${readable(d.free)}`:'未检测到磁盘',d?`<span class="diskRing" style="--v:${d.percent}%"></span>`:'')+
-    chip('net','网络下载','#ed9038',`${rate[0]}<em class="speed">${rate[1]}/s</em>`,`${icon('up',13)} 上传 ${readable(net.up)}/s`,graph(h.down,'network','#f3a34a'));
+  const chip=(k,title,col,n,desc,svg,trend='')=>btn('go','monitor',`<div class="metricTop" style="--ink:${col}"><span class="metricIcon">${icon(k,18)}</span><span class="metricTitle">${title}</span>${trend}</div><div class="reading">${n}</div><div class="detail">${desc}</div>${svg}`,'metric box');
+  return chip('cpu','CPU 占用','#4b7bec',pct(cpu),`${store.device.cores} 核 · ${store.device.logical} 线程`,graph(h.cpu,'cpu','#4677ff'),trendChip(h.cpu))+
+    chip('memory','内存占用','#7a63e6',pct(m.percent),`${readable(m.used)} / ${readable(m.total)}`,graph(h.memory,'mem','#8a6cf0'),trendChip(h.memory))+
+    chip('disk',`磁盘 ${d?esc(d.path.slice(0,2)):''}`,'#12a58f',d?pct(d.percent):'—',d?`可用 ${readable(d.free)}`:'未检测到磁盘',d?`<span class="diskRing" style="--v:${d.percent}%"></span>`:'')+
+    chip('net','网络下载','#e58a3a',`${rate[0]}<em class="speed">${rate[1]}/s</em>`,`${icon('up',13)} 上传 ${readable(net.up)}/s`,graph(h.down,'network','#f3a34a'));
 }
+const tones={'办公':'sky','沟通':'mint','AI 工具':'violet','开发':'blue','浏览器':'teal','影音娱乐':'peach','系统':'slate','工具':'sand'};
+const roleTones={'主项目':'mint','子项目':'violet','组件':'sky'};
 function appButtons(apps,full=false){
   return apps.map(a=>{
     const favorite=store.pins.app.includes(a.id);
-    const body=`<img width="32" height="32" alt="" src="/icon/${a.id}"><span class="clip">${esc(a.name)}${full?`<small>${a.category}</small>`:''}</span>`;
+    const body=`<img width="32" height="32" alt="" src="/icon/${a.id}"><span class="clip">${esc(a.name)}${full?`<small class="tagTone ${tones[a.category]||'grey'}">${esc(a.category)}</small>`:''}</span>`;
     return full?`<div class="appTile">${btn('app',a.id,body,'appFull','打开 '+a.name)}${mini('star',a.id,'star',favorite?'取消常用':'设为常用',favorite?'starred':'')}</div>`:btn('app',a.id,body,'app','打开 '+a.name);
   }).join('');
 }
@@ -140,7 +163,7 @@ function processes(limit){
   return list.map((p,i)=>`<div class="process ${limit>5?'full':''}"><span class="order">${String(i+1).padStart(2,'0')}</span><span class="clip" title="${esc(p.name)}">${esc(p.name)}</span>${limit>5?`<span class="pid">${p.pid}</span><span class="track"><i style="width:${100*p.size/list[0].size}%"></i></span>`:''}<span class="pSize">${readable(p.size,2)}</span></div>`).join('');
 }
 function renderHome(){
-  const docs=docList?docList.items.slice(0,5).map(f=>fileRow(f,true)).join('')||empty('常用目录中还没有文档'):empty('正在读取文档信息…');
+  const docs=docList?docList.items.slice(0,5).map(f=>fileRow(f,true)).join('')||empty('常用目录中还没有文档','cards'):empty('正在读取文档信息…');
   screen.innerHTML=pageTitle(live())+`<div class="metrics" id="metrics">${metrics()}</div><div class="homeGrid">${launcher()}${places()}${projectsPanel()}${scenesPanel()}${panel('最近修改',`<div id="homeDocs">${docs}</div>`,more('office'),'latest')}${panel('内存占用排行',`<div id="procs">${processes(5)}</div>`,more('monitor','进程详情'),'topProcs')}</div>`;
   updateTime();
 }
@@ -148,13 +171,13 @@ const projectPinned=p=>(store.pins.project||[]).some(x=>x.toLowerCase()===p.toLo
 function pinProject(p){const is=projectPinned(p);return mini('pinProject',p,'star',is?'取消常用项目':'设为常用项目',is?'starred':'');}
 function projectsPanel(){
   const paths=store.pins.project||[], tools=store.ides.length>0;
-  const content=paths.length?paths.slice(0,6).map(p=>`<div class="fileRow projectPin">${btn('browse',p,`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><b class="clip">${esc(baseName(p))}</b><small class="clip">${esc(p)}</small></span>`,'fileMain',p)}${tools?mini('ideOpen',p,'edit','用开发工具打开'):''}${mini('assign',p,'send','复制项目任务')}${pinProject(p)}</div>`).join('')+(paths.length>6?`<p class="hint">还有 ${paths.length-6} 个项目没有列出，在开发空间查看。</p>`:''):empty('在开发空间给项目点星标，它就会出现在这里');
+  const content=paths.length?paths.slice(0,6).map(p=>`<div class="fileRow projectPin">${btn('browse',p,`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><b class="clip">${esc(baseName(p))}</b><small class="clip">${esc(p)}</small></span>`,'fileMain',p)}${tools?mini('ideOpen',p,'edit','用开发工具打开'):''}${mini('assign',p,'send','复制项目任务')}${pinProject(p)}</div>`).join('')+(paths.length>6?`<p class="hint">还有 ${paths.length-6} 个项目没有列出，在开发空间查看。</p>`:''):empty('在开发空间给项目点星标，它就会出现在这里','cards');
   return panel('常用项目',content,more('dev','管理项目'),'projects');
 }
 function scenesPanel(){
   const scenes=store.scenes||[];
   const content=(store.sceneWarning?`<p class="hint warm">${esc(store.sceneWarning)}</p>`:'')+
-    (scenes.length?`<div class="sceneList">${scenes.map(s=>btn('scene',s.name,`${icon('play',16)}<span class="clip">${esc(s.name)}</span><small>${s.steps.length} 步</small>`,'scene',`运行「${s.name}」`)).join('')}</div>`:empty('把常用的应用和目录组合成一个场景，一句话全部打开'))+
+    (scenes.length?`<div class="sceneList">${scenes.map(s=>btn('scene',s.name,`${icon('play',16)}<span class="clip">${esc(s.name)}</span><small>${s.steps.length} 步</small>`,'scene',`运行「${s.name}」`)).join('')}</div>`:empty('把常用的应用和目录组合成一个场景，一句话全部打开','plane'))+
     `<p class="hint">点一下就能运行${scenes.length?`；在指令框输入“开始 ${esc(scenes[0].name)}”也可以`:''}。</p>`;
   return panel('一键场景',content,btn('scenes','',field('plus','管理场景'),'more'),'scenes');
 }
@@ -270,7 +293,7 @@ function drawApps(){
 }
 function projectRow(f){
   const role=f.role||'主项目';
-  const name=`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><span class="projectName"><b class="clip">${esc(f.name)}</b><small>${esc(role)}</small></span><small class="clip">${esc(f.path)}</small></span>`;
+  const name=`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><span class="projectName"><b class="clip">${esc(f.name)}</b><small class="roleTag ${roleTones[role]||'grey'}">${esc(role)}</small></span><small class="clip">${esc(f.path)}</small></span>`;
   const tags=`<span class="tags" title="${attr(f.tags.join(' · '))}">${f.tags.slice(0,2).map(s=>`<span>${esc(s)}</span>`).join('')}</span>`;
   return `<div class="projectRow">${btn('browse',f.path,name,'fileMain',f.path)}${tags}${pinProject(f.path)}${store.ides.length?mini('ideOpen',f.path,'edit','用开发工具打开'):''}${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
 }
@@ -284,7 +307,7 @@ function projectContent(rows=matchingProjects()){
   const all=tools?.projects||[];
   // During a rescan the previous list stays visible, so an empty result then means "no match".
   if(!tools||(tools.scanning&&!all.length))return empty('正在识别本机项目，可继续使用工作台…');
-  return empty(tools.scanError?'暂时无法读取项目列表':all.length?'没有匹配项，请调整分类或关键词。':'尚未识别到项目，可先新建项目目录。');
+  return empty(tools.scanError?'暂时无法读取项目列表':all.length?'没有匹配项，请调整分类或关键词。':'尚未识别到项目，可先新建项目目录。', all.length||tools.scanError?'':'cards');
 }
 function drawProjects(scroll=0){
   const rows=matchingProjects(), all=tools?.projects||[], list=$('#projectList');
@@ -350,7 +373,7 @@ function office(){
   const scope=`按修改时间列出桌面、下载、文档及办公成果（下两级内）最近 100 份文档。${docList?.partial?'部分目录未能读取或已达扫描上限。':''}`;
   screen.innerHTML=pageTitle(btn('browse',store.output,field('folder','办公成果'),'secondary'))+
     panel('新建办公文件',`<div class="templates">${templates}</div>`,btn('officeApps','', '办公应用'+icon('right',14),'more'))+
-    panel('最近修改',pills(['全部','Word','Excel','PPT','PDF','文本'])+`<p class="hint">${scope}</p>`+(docList?list.map(f=>fileRow(f)).join('')||empty('没有符合条件的文档'):empty('正在读取文档信息…')),btn('refresh','',field('refresh','刷新'),'more'));
+    panel('最近修改',pills(['全部','Word','Excel','PPT','PDF','文本'])+`<p class="hint">${scope}</p>`+(docList?list.map(f=>fileRow(f)).join('')||empty('没有符合条件的文档',selection==='全部'?'cards':''):empty('正在读取文档信息…')),btn('refresh','',field('refresh','刷新'),'more'));
 }
 function files(){
   const all=[...new Set([...store.pins.dir,...store.places.map(p=>p.path),...store.roots])];

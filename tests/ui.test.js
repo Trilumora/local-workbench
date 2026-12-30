@@ -147,7 +147,8 @@ test('应用中心列出全部应用，可按分类和名称筛选',()=>{
   assert.match(html,/id="appSearch"/);
   assert.match(html,/5 个应用/);
   assert.match(html,/id="appList"/);
-  assert.match(html,/Windows 所有应用/);
+  assert.match(vm.runInContext(`headerActions`,ctx),/Windows 所有应用/);
+  assert.doesNotMatch(html,/Windows 所有应用/);
   vm.runInContext(`appQuery='不存在的软件'`,ctx);
   assert.match(vm.runInContext('appsPage()',ctx),/没有匹配的应用/);
 });
@@ -278,4 +279,32 @@ test('剪贴板里有文件但都不在可浏览范围时说明原因',async()=>
   vm.runInContext(`api=async()=>({items:[],total:3});toast=m=>events.push(m);`,ctx);
   await vm.runInContext(`act('clipFiles','')`,ctx);
   assert.match(ctx.events.pop(),/不在工作台可浏览的范围/);
+});
+test('标题和页面操作放在顶栏，侧栏用图标方块，空列表用玻璃插图',()=>{
+  const {ctx}=setup();
+  const nodes={};
+  ctx.document.querySelector=s=>s==='#q'?ctx.document.querySelector('#q'):(nodes[s]??={textContent:'',innerHTML:''});
+  vm.runInContext(`store={places:[{name:'桌面',path:'C:\\\\Desktop'}],pins:{dir:[],app:[],project:[]},output:'C:\\\\o',device:{os:'Windows 11'}};view='apps';`,ctx);
+  vm.runInContext(`buildNav()`,ctx);
+  const nav=nodes['#nav'].innerHTML, computer=nodes['#computer'].innerHTML;
+  assert.match(nav,/class="navTile"/);
+  assert.match(nav,/navitem selected"[^>]*><span class="navTile">[\s\S]*?navChevron/);
+  assert.equal((nav.match(/navChevron/g)||[]).length,1);
+  assert.match(computer,/navChevron/);
+  assert.equal(nodes['#pageHeadingTitle'].textContent,'应用中心');
+  assert.match(nodes['#pageHeadingSub'].textContent,/开始菜单/);
+  assert.equal(vm.runInContext(`pageTitle(btn('go','dev','','primary'))`,ctx),'');
+  assert.match(nodes['#pageActions'].innerHTML,/data-action="go" data-value="dev"/);
+  assert.match(vm.runInContext(`empty('还没有','plane')`,ctx),/<svg class="art"[\s\S]*artPlane[\s\S]*还没有/);
+  assert.doesNotMatch(vm.runInContext(`empty('还没有')`,ctx),/<svg/);
+  assert.match(vm.runInContext(`field('plus','新建项目')`,ctx),/<span class="label">新建项目<\/span>/);
+});
+test('统计卡的趋势只在与一分钟前相差明显时显示',()=>{
+  const {ctx}=setup();
+  assert.equal(vm.runInContext(`trendChip([1,2,3])`,ctx),'');
+  assert.equal(vm.runInContext(`trendChip(Array(30).fill(12))`,ctx),'');
+  assert.equal(vm.runInContext(`trendChip([...Array(25).fill(12),...Array(5).fill(12.8)])`,ctx),'');
+  assert.match(vm.runInContext(`trendChip([...Array(20).fill(10),...Array(10).fill(20)])`,ctx),/trendChip bad" title="较 1 分钟前">↑ 10%/);
+  assert.match(vm.runInContext(`trendChip([...Array(20).fill(40),...Array(10).fill(35.5)])`,ctx),/trendChip good" title="较 1 分钟前">↓ 4\.5%/);
+  assert.match(vm.runInContext(`trendChip([...Array(20).fill(10),...Array(10).fill(20)],true)`,ctx),/trendChip good/);
 });
