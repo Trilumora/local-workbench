@@ -19,8 +19,11 @@ import psutil
 import pythoncom
 import pywintypes
 import win32api
+import win32clipboard
+import win32con
 import win32gui
 from PIL import Image
+from threading import Thread
 from win32com.shell import shell, shellcon
 
 
@@ -405,3 +408,98 @@ def environment():
                 version = None
             result.append(dict(name=name, version=version, path=path))
     return result
+
+
+CREATE_NO_WINDOW = 0x08000000
+# Developer tools that can open a folder from the command line. Each pattern is looked up under Program Files,
+# the per-user Programs folder and the user profile; the newest matching version wins.
+IDE_LAUNCHERS = (
+    ('idea', 'IntelliJ IDEA', 'jetbrains', ('JetBrains/IntelliJ IDEA*/bin/idea64.exe', 'JetBrains/Toolbox/apps/intellij-idea-*/**/bin/idea64.exe')),
+    ('webstorm', 'WebStorm', 'jetbrains', ('JetBrains/WebStorm*/bin/webstorm64.exe', 'JetBrains/Toolbox/apps/webstorm-*/**/bin/webstorm64.exe')),
+    ('pycharm', 'PyCharm', 'jetbrains', ('JetBrains/PyCharm*/bin/pycharm64.exe', 'JetBrains/Toolbox/apps/pycharm-*/**/bin/pycharm64.exe')),
+    ('phpstorm', 'PhpStorm', 'jetbrains', ('JetBrains/PhpStorm*/bin/phpstorm64.exe', 'JetBrains/Toolbox/apps/phpstorm-*/**/bin/phpstorm64.exe')),
+    ('hbuilder', 'HBuilderX', 'hbuilder', ('HBuilderX/HBuilderX.exe',)),
+    ('vscode', 'Visual Studio Code', 'vscode', ('Microsoft VS Code/Code.exe',)),
+    ('cursor', 'Cursor', 'vscode', ('cursor/Cursor.exe', 'Cursor/Cursor.exe')),
+)
+IDE_RULES = (
+    ({'manifest.json', 'pages.json', '.hbuilderx', 'uni_modules'}, ('hbuilder', 'idea', 'webstorm', 'vscode', 'cursor')),
+    ({'.idea'}, ('idea', 'webstorm', 'pycharm', 'phpstorm', 'vscode', 'cursor')),
+    ({'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'go.mod', 'cargo.toml'}, ('idea', 'webstorm', 'vscode', 'cursor')),
+    ({'pnpm-workspace.yaml', 'vue.config.js', 'nuxt.config.ts', 'vite.config.ts', 'vite.config.js', 'angular.json', 'svelte.config.js'}, ('webstorm', 'vscode', 'cursor', 'idea')),
+    ({'pyproject.toml', 'requirements.txt', 'main.py', 'setup.py', 'pipfile', 'manage.py'}, ('pycharm', 'vscode', 'cursor', 'idea')),
+    ({'.vscode'}, ('vscode', 'cursor', 'webstorm', 'idea')),
+    ({'package.json'}, ('webstorm', 'vscode', 'cursor', 'idea')),
+)
+
+
+def ides():
+    found = []
+    for key, name, kind, patterns in IDE_LAUNCHERS:
+        matches = []
+        for pattern in patterns:
+            for root in (PROGRAMS, LOCAL / 'Programs', LOCAL):
+                matches += sorted(root.glob(pattern), reverse=True)
+        exe = next((item for item in matches if item.is_file()), None)
+        if exe:
+            found.append(dict(id=key, name=name, kind=kind, path=str(exe)))
+    return found
+
+
+def default_ide(project, ides):
+    """Guess the tool a project wants from the files in its root, limited to what is installed."""
+    available = [item['id'] for item in ides]
+    try:
+        names = {entry.name.casefold() for entry in os.scandir(project)}
+    except OSError:
+        names = set()
+    has_iml = any(name.endswith('.iml') for name in names)
+    for markers, order in IDE_RULES:
+        # An .iml file without an .idea folder still means a JetBrains project.
+        if names & markers or (has_iml and '.idea' not in markers and order[0] == 'idea'):
+            return next((key for key in order if key in available), available[0] if available else None)
+    return available[0] if available else None
+
+
+def open_project(ide, path):
+    exe = Path(ide['path'])
+    if not exe.is_file():
+        raise OSError('开发工具程序不存在，请重新检测')
+    if ide['kind'] == 'hbuilder':
+        cli = exe.with_name('cli.exe')
+        if not cli.is_file():
+            raise OSError('没有找到 HBuilderX 的命令行工具')
+        # HBuilderX only accepts projects through its cli, and only once the editor itself is running.
+        subprocess.Popen([str(cli), 'open'], cwd=str(exe.parent), creationflags=CREATE_NO_WINDOW)
+        Thread(target=_hbuilder_open, args=(cli, str(path)), daemon=True, name='hbuilder-open').start()
+    else:
+        subprocess.Popen([str(exe), str(path)], cwd=str(path))
+
+
+def _hbuilder_open(cli, path):
+    for _ in range(30):
+        try:
+            done = subprocess.run([str(cli), 'project', 'open', '--path', path], capture_output=True, timeout=20, creationflags=CREATE_NO_WINDOW)
+            if done.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(1)
+    return False
+
+
+def clipboard_paths():
+    """Paths of files or folders copied in Explorer. Nothing else from the clipboard is read."""
+    pythoncom.CoInitialize()
+    try:
+        win32clipboard.OpenClipboard()
+        try:
+            if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_HDROP):
+                return []
+            return [item for item in win32clipboard.GetClipboardData(win32con.CF_HDROP) if item]
+        finally:
+            win32clipboard.CloseClipboard()
+    except pywintypes.error as error:
+        raise OSError('剪贴板正被其他程序占用，请稍后再试') from error
+    finally:
+        pythoncom.CoUninitialize()

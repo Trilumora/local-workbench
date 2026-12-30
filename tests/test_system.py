@@ -1,4 +1,6 @@
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -195,3 +197,79 @@ class StartMenuAppTests(unittest.TestCase):
         self.assertTrue(all(machine.is_application(a['name'], a['appid'], a['path']) for a in found))
         self.assertTrue(all(not a['path'] or Path(a['path']).is_file() for a in found))
         self.assertTrue(machine.app_icon(found[0]['appid']).startswith(b'\x89PNG'))
+
+
+class DeveloperToolTests(unittest.TestCase):
+    CURSOR = dict(id='cursor', name='Cursor', path=r'C:\Tools\cursor.exe', kind='vscode')
+    IDEA = dict(id='idea', name='IntelliJ IDEA', path=r'C:\Tools\JetBrains\bin\idea64.exe', kind='jetbrains')
+    HBUILDER = dict(id='hbuilder', name='HBuilderX', path=r'C:\Tools\HBuilderX\HBuilderX.exe', kind='hbuilder')
+
+    def test_default_tool_follows_project_markers_and_availability(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            tools = [self.CURSOR, self.IDEA, self.HBUILDER]
+            self.assertEqual(machine.default_ide(project, tools), 'cursor')
+            (project / '.idea').mkdir()
+            self.assertEqual(machine.default_ide(project, tools), 'idea')
+            (project / 'manifest.json').touch()
+            self.assertEqual(machine.default_ide(project, tools), 'hbuilder')
+            (project / 'manifest.json').unlink()
+            (project / 'package.json').touch()
+            self.assertEqual(machine.default_ide(project, tools), 'idea')
+            self.assertEqual(machine.default_ide(project, [self.CURSOR, self.HBUILDER]), 'cursor')
+            (project / '.idea').rename(project / '.vscode')
+            self.assertEqual(machine.default_ide(project, tools), 'cursor')
+            (project / 'package.json').unlink()
+            (project / 'pom.xml').touch()
+            self.assertEqual(machine.default_ide(project, tools), 'idea')
+            (project / 'pom.xml').unlink()
+            (project / 'requirements.txt').touch()
+            self.assertEqual(machine.default_ide(project, tools), 'cursor')
+            (project / '.vscode').rename(project / '备份')
+            self.assertEqual(machine.default_ide(project, tools), 'cursor')
+            self.assertEqual(machine.default_ide(project, []), None)
+            self.assertEqual(machine.default_ide(project / 'missing', tools), 'cursor')
+
+    def test_opening_passes_the_folder_as_one_argument_without_a_shell(self):
+        with patch('machine.subprocess.Popen') as popen, patch('machine.Path.is_file', return_value=True):
+            machine.open_project(self.IDEA, r'C:\工作\项目 with spaces')
+            popen.assert_called_once_with([self.IDEA['path'], r'C:\工作\项目 with spaces'], cwd=r'C:\工作\项目 with spaces')
+            machine.open_project(self.CURSOR, r'C:\工作\项目 with spaces')
+            self.assertEqual(popen.call_args.args[0], [self.CURSOR['path'], r'C:\工作\项目 with spaces'])
+            self.assertTrue(all('shell' not in call.kwargs for call in popen.call_args_list))
+        with patch('machine.Path.is_file', return_value=False):
+            with self.assertRaises(OSError):
+                machine.open_project(self.IDEA, r'C:\工作\项目')
+
+    def test_hbuilderx_projects_open_through_its_cli_once_the_editor_is_up(self):
+        cli = Path(r'C:\Tools\HBuilderX\cli.exe')
+        with patch('machine.subprocess.Popen') as popen, patch('machine.Path.is_file', return_value=True), patch('machine._hbuilder_open') as later:
+            machine.open_project(self.HBUILDER, r'C:\工作\uni 项目')
+            popen.assert_called_once_with([str(cli), 'open'], cwd=str(cli.parent), creationflags=machine.CREATE_NO_WINDOW)
+            later.assert_called_once_with(cli, r'C:\工作\uni 项目')
+        attempts = iter([subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)])
+        with patch('machine.subprocess.run', side_effect=lambda *a, **k: next(attempts)) as run, patch('machine.time.sleep') as sleep:
+            self.assertTrue(machine._hbuilder_open(cli, r'C:\工作\uni 项目'))
+            self.assertEqual(run.call_args.args[0], [str(cli), 'project', 'open', '--path', r'C:\工作\uni 项目'])
+            self.assertEqual(sleep.call_count, 2)
+        with patch('machine.subprocess.run', return_value=subprocess.CompletedProcess([], 1)) as run, patch('machine.time.sleep'):
+            self.assertFalse(machine._hbuilder_open(cli, r'C:\工作\uni 项目'))
+            self.assertEqual(run.call_count, 30)
+
+    def test_clipboard_file_paths_are_read_only_when_files_were_copied(self):
+        clipboard = 'machine.win32clipboard.'
+        with patch(clipboard + 'OpenClipboard'), patch(clipboard + 'CloseClipboard'), patch(clipboard + 'IsClipboardFormatAvailable', return_value=True), patch(clipboard + 'GetClipboardData', return_value=(r'C:\a\b.txt', '', r'C:\dir')) as data:
+            self.assertEqual(machine.clipboard_paths(), [r'C:\a\b.txt', r'C:\dir'])
+            self.assertEqual(data.call_args.args[0], machine.win32con.CF_HDROP)
+        with patch(clipboard + 'OpenClipboard'), patch(clipboard + 'CloseClipboard'), patch(clipboard + 'IsClipboardFormatAvailable', return_value=False), patch(clipboard + 'GetClipboardData') as data:
+            self.assertEqual(machine.clipboard_paths(), [])
+            data.assert_not_called()
+        with patch(clipboard + 'OpenClipboard', side_effect=pywintypes.error(5, 'OpenClipboard', '拒绝访问')), patch(clipboard + 'CloseClipboard'):
+            with self.assertRaises(OSError):
+                machine.clipboard_paths()
+
+    def test_real_developer_tools_are_detected_with_a_launcher(self):
+        found = machine.ides()
+        self.assertTrue({'idea', 'webstorm', 'hbuilder'}.issubset({item['id'] for item in found}))
+        self.assertTrue(all(Path(item['path']).is_file() and item['kind'] in ('jetbrains', 'hbuilder', 'vscode') for item in found))
+        self.assertEqual(len({item['id'] for item in found}), len(found))
