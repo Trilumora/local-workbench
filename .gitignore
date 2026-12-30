@@ -1,4 +1,12 @@
-.worktrees/
+# User data produced by the workbench at runtime is never uploaded.
+办公成果/
+新建项目/
+工作台数据/
+# Python
 __pycache__/
 *.pyc
+# Local scratch
+.worktrees/
 runtime/
+Thumbs.db
+Desktop.ini
