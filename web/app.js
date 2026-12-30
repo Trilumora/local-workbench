@@ -23,6 +23,7 @@ const shapes={
   send:'M21 3 3 10l8 3 3 8 7-18zm0 0L11 13', terminal:'M3 4h18v16H3zm4 5 3 3-3 3m6 0h4',
   pin:'M15 3l6 6-4 1-4 5v4L5 11h4l5-4zM9 15l-6 6',shield:'M12 2 4 5v7q0 6 8 10 8-4 8-10V5zM8 12l3 3 5-6',
   edit:'m4 16 12-12 4 4L8 20l-5 1z M13 7l4 4', calendar:'M4 5h16v16H4V5z M4 10h16 M8 3v4m8-4v4',
+  play:'M8 5.5v13l11-6.5z M8 5.5l11 6.5-11 6.5z', trash:'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', check:'M5 12.5l4.5 4.5L19 7.5',
 };
 const icon=(id,n=19)=>`<svg class="ic" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${shapes[id]||shapes.files}"/></svg>`;
 document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i));
@@ -35,6 +36,7 @@ let store, statusData, timer, view='home', selection='全部', currentPath='', l
 let ready=false, refreshing=false, busy=false;
 let projectQuery='', projectRole='全部', projectScroll=0, projectTimer, projectTyping, projectRequest=0;
 let appQuery='', appTyping, appScroll=0;
+let scenePicked=new Set(), sceneTerm='', sceneEditing=null, sceneTyping;
 const baseName=p=>p.split('\\').filter(Boolean).pop()||p;
 const parent=p=>p.slice(0,p.lastIndexOf('\\')) || p;
 const localTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
@@ -45,7 +47,8 @@ function btn(action,value,body,cls='',title='') {
 }
 const mini=(action,value,i,label,cls='')=>btn(action,value,icon(i,17),'mini '+cls,label);
 const more=(target,label='查看全部')=>btn('go',target,label+icon('right',14),'more');
-const empty=text=>`<div class="empty">${esc(text)}</div>`;
+const buddy=(size=44)=>`<svg class="buddy" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><use href="#buddy"/></svg>`;
+const empty=text=>`<div class="empty">${buddy()}<span>${esc(text)}</span></div>`;
 const panel=(name,content,extra='',cls='')=>`<section class="box ${cls}"><div class="boxTitle"><h2>${name}</h2>${extra}</div>${content}</section>`;
 const field=(i,name)=>`<span class="inline">${icon(i,16)}${name}</span>`;
 const attr=(s)=>esc(s).replaceAll('`','&#96;');
@@ -80,7 +83,7 @@ function buildNav(){
 }
 function pageTitle(actions=''){
   const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
-  return `<div class="pageTitle"><div><h1>${pages[view]}</h1>${view==='home'?`<span class="date">${date}</span>`:''}</div><div class="headingActions">${actions}</div></div>`;
+  return `<div class="pageTitle"><div><h1>${pages[view]}</h1>${view==='home'?`<span class="date">${date}</span>${buddy(34)}`:''}</div><div class="headingActions">${actions}</div></div>`;
 }
 const live=()=>`<span class="live"><i class="dot"></i>实时更新 <span id="sampleTime"></span></span>`;
 function graph(values,key,color) {
@@ -138,8 +141,79 @@ function processes(limit){
 }
 function renderHome(){
   const docs=docList?docList.items.slice(0,5).map(f=>fileRow(f,true)).join('')||empty('常用目录中还没有文档'):empty('正在读取文档信息…');
-  screen.innerHTML=pageTitle(live())+`<div class="metrics" id="metrics">${metrics()}</div><div class="homeGrid">${launcher()}${places()}${panel('最近修改',`<div id="homeDocs">${docs}</div>`,more('office'),'latest')}${panel('内存占用排行',`<div id="procs">${processes(5)}</div>`,more('monitor','进程详情'),'topProcs')}</div>`;
+  screen.innerHTML=pageTitle(live())+`<div class="metrics" id="metrics">${metrics()}</div><div class="homeGrid">${launcher()}${places()}${projectsPanel()}${scenesPanel()}${panel('最近修改',`<div id="homeDocs">${docs}</div>`,more('office'),'latest')}${panel('内存占用排行',`<div id="procs">${processes(5)}</div>`,more('monitor','进程详情'),'topProcs')}</div>`;
   updateTime();
+}
+const projectPinned=p=>(store.pins.project||[]).some(x=>x.toLowerCase()===p.toLowerCase());
+function pinProject(p){const is=projectPinned(p);return mini('pinProject',p,'star',is?'取消常用项目':'设为常用项目',is?'starred':'');}
+function projectsPanel(){
+  const paths=store.pins.project||[], tools=store.ides.length>0;
+  const content=paths.length?paths.slice(0,6).map(p=>`<div class="fileRow projectPin">${btn('browse',p,`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><b class="clip">${esc(baseName(p))}</b><small class="clip">${esc(p)}</small></span>`,'fileMain',p)}${tools?mini('ideOpen',p,'edit','用开发工具打开'):''}${mini('assign',p,'send','复制项目任务')}${pinProject(p)}</div>`).join('')+(paths.length>6?`<p class="hint">还有 ${paths.length-6} 个项目没有列出，在开发空间查看。</p>`:''):empty('在开发空间给项目点星标，它就会出现在这里');
+  return panel('常用项目',content,more('dev','管理项目'),'projects');
+}
+function scenesPanel(){
+  const scenes=store.scenes||[];
+  const content=(store.sceneWarning?`<p class="hint warm">${esc(store.sceneWarning)}</p>`:'')+
+    (scenes.length?`<div class="sceneList">${scenes.map(s=>btn('scene',s.name,`${icon('play',16)}<span class="clip">${esc(s.name)}</span><small>${s.steps.length} 步</small>`,'scene',`运行「${s.name}」`)).join('')}</div>`:empty('把常用的应用和目录组合成一个场景，一句话全部打开'))+
+    `<p class="hint">点一下就能运行${scenes.length?`；在指令框输入“开始 ${esc(scenes[0].name)}”也可以`:''}。</p>`;
+  return panel('一键场景',content,btn('scenes','',field('plus','管理场景'),'more'),'scenes');
+}
+async function ideDialog(path){
+  let info;
+  try{info=await api('ideFor',{path});}
+  catch(err){return errorMessage(err);}
+  const title='用开发工具打开', summary=`<p class="explain"><b>${esc(baseName(path))}</b><br><span class="path">${esc(path)}</span></p>`;
+  if(!info.ides.length)return show(title,summary+`<p class="hint">没有检测到可以用命令行打开项目的开发工具。支持 IntelliJ IDEA、WebStorm、PyCharm、PhpStorm、HBuilderX、VS Code 和 Cursor。</p><div class="buttons">${btn('close','','知道了','secondary')}</div>`);
+  const ordered=[...info.ides].sort((a,b)=>(b.id===info.default)-(a.id===info.default));
+  show(title,summary+(info.status&&!info.status.ok?`<p class="hint warm">${esc(info.status.error)}</p>`:'')+`<div class="actionList ideList">${ordered.map(t=>btn('ideOpenWith',JSON.stringify([path,t.id]),field('edit',t.name),t.id===info.default?'primary':'secondary',t.name)).join('')}</div><p class="hint">按项目里的文件推荐的工具排在前面，上次的选择会被记住。</p><div class="buttons">${btn('close','','取消','secondary')}</div>`);
+}
+const sceneStepsText=scene=>scene.steps.map(step=>step.type==='app'?(store.apps.find(a=>a.id===step.value)?.name||'已失效的应用'):(label(step.value)||baseName(step.value))).join('、');
+function scenesDialog(){
+  const scenes=store.scenes||[];
+  const list=(store.sceneWarning?`<p class="hint warm">${esc(store.sceneWarning)}</p>`:'')+(scenes.length?scenes.map(s=>`<div class="fileRow sceneRow">${btn('scene',s.name,`<span class="fileName"><b>${esc(s.name)}</b><small class="clip">${esc(sceneStepsText(s))}</small></span>`,'fileMain',`运行「${s.name}」`)}${mini('sceneForm',s.name,'edit','编辑场景')}${mini('sceneDelete',s.name,'trash','删除场景')}</div>`).join(''):empty('还没有场景'));
+  show('一键场景',`<p class="explain">每个场景会依次启动选好的应用、打开选好的目录。</p>${list}<div class="buttons">${btn('close','','关闭','secondary')}${btn('sceneForm','',field('plus',scenes.length?'新建场景':'创建第一个场景'),'primary')}</div>`);
+}
+const pickRow=(type,value,body,gone=false)=>`<label class="pick${gone?' gone':''}"><input type="checkbox" data-type="${type}" data-value="${esc(value)}"${scenePicked.has(type+':'+value)?' checked':''}>${body}</label>`;
+function sceneAppRows(){
+  const term=sceneTerm.trim().toLowerCase();
+  // Only fixed-list and starred apps are listed until the user searches, so the form stays short.
+  const pool=term?store.apps:store.apps.filter(a=>a.curated||store.pins.app.includes(a.id));
+  const rows=pool.filter(a=>!term||a.name.toLowerCase().includes(term)).slice(0,60).map(a=>pickRow('app',a.id,`<img width="22" height="22" alt="" src="/icon/${a.id}"><span class="clip">${esc(a.name)}</span>`));
+  // A saved step whose app is no longer listed stays visible so it can be unticked instead of silently kept.
+  const gone=[...scenePicked].filter(key=>key.startsWith('app:')&&!store.apps.some(a=>'app:'+a.id===key)).map(key=>pickRow('app',key.slice(4),`<span class="placeIcon dev">${icon('apps',16)}</span><span class="clip">${esc(key.slice(4))}</span><small>已失效</small>`,true));
+  return [...rows,...gone].join('')||'<p class="hint">没有匹配的应用</p>';
+}
+function sceneDirRows(){
+  const all=[...new Set([...store.places.map(p=>p.path),store.output,store.dev,...store.pins.dir,...(store.pins.project||[])].filter(Boolean))];
+  const rows=all.map(p=>{const name=label(p),i=placeIcons[name]||'folder';return pickRow('folder',p,`<span class="placeIcon ${i}">${icon(i,16)}</span><span class="fileName"><b>${esc(name)}</b><small class="clip">${esc(p)}</small></span>`);});
+  const gone=[...scenePicked].filter(key=>key.startsWith('folder:')&&!all.includes(key.slice(7))).map(key=>pickRow('folder',key.slice(7),`<span class="placeIcon folder">${icon('folder',16)}</span><span class="fileName"><b>${esc(baseName(key.slice(7)))}</b><small class="clip">${esc(key.slice(7))}</small></span><small>已失效</small>`,true));
+  return [...rows,...gone].join('');
+}
+function sceneForm(name){
+  const scene=(store.scenes||[]).find(s=>s.name===name)||null;
+  sceneEditing=scene?scene.name:null;
+  scenePicked=new Set(scene?scene.steps.map(step=>step.type+':'+step.value):[]);
+  sceneTerm='';
+  show(scene?'编辑场景':'新建场景',`<form id="sceneForm">
+    <label for="sceneName">场景名称</label><input type="text" id="sceneName" required maxlength="30" value="${attr(scene?.name||'')}" placeholder="例如：上班" autocomplete="off">
+    <label for="sceneAppSearch">要启动的应用</label>
+    <div class="narrowSearch">${icon('search',16)}<input type="search" id="sceneAppSearch" placeholder="默认列出常用应用，输入名称可以搜索其他应用" autocomplete="off"></div>
+    <div id="sceneAppList" class="pickList" role="group" aria-label="要启动的应用">${sceneAppRows()}</div>
+    <div class="groupTitle" id="sceneDirTitle">要打开的目录</div>
+    <div id="sceneDirList" class="pickList" role="group" aria-labelledby="sceneDirTitle">${sceneDirRows()}</div>
+    <p class="hint">最多 12 个步骤，运行时依次打开。标为“已失效”的是以前选过、现在找不到的项目，去掉勾选即可。</p>
+    <div class="buttons">${btn('close','','取消','secondary')}<button type="submit" class="primary">${icon('check',16)}保存场景</button></div></form>`);
+  $('#sceneName').focus();
+}
+async function pasteFiles(){
+  // Paths come from the server, which reads what was copied in Explorer; the page itself never sees them.
+  const data=await api('clipFiles',{});
+  const box=$('#task');
+  if(box){
+    const lines=data.items.map(item=>item.path).filter(p=>!box.value.split('\n').includes(p));
+    if(lines.length)box.value=box.value.replace(/\s*$/,'')+(box.value.trim()?'\n':'')+lines.join('\n');
+  }
+  return data;
 }
 function usageTime(){
   const min=Math.max(0,Math.floor((Date.now()/1000-store.device.boot)/60));
@@ -198,7 +272,7 @@ function projectRow(f){
   const role=f.role||'主项目';
   const name=`<span class="placeIcon dev">${icon('dev',19)}</span><span class="fileName"><span class="projectName"><b class="clip">${esc(f.name)}</b><small>${esc(role)}</small></span><small class="clip">${esc(f.path)}</small></span>`;
   const tags=`<span class="tags" title="${attr(f.tags.join(' · '))}">${f.tags.slice(0,2).map(s=>`<span>${esc(s)}</span>`).join('')}</span>`;
-  return `<div class="projectRow">${btn('browse',f.path,name,'fileMain',f.path)}${tags}${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
+  return `<div class="projectRow">${btn('browse',f.path,name,'fileMain',f.path)}${tags}${pinProject(f.path)}${store.ides.length?mini('ideOpen',f.path,'edit','用开发工具打开'):''}${mini('folder',f.path,'external','在资源管理器打开')}${mini('assign',f.path,'send','复制项目任务')}</div>`;
 }
 function matchingProjects(){
   const term=projectQuery.trim().toLowerCase().replaceAll('/','\\');
@@ -309,7 +383,7 @@ function errorMessage(error){
 }
 function assignment(path,text=''){
   const body=text || `请帮我${path?'处理以下项目或文件':'完成以下任务'}：\n${path?path+'\n':''}要求：\n保留原件，结果另存。`;
-  show('交给对话处理',`<p class="explain">补充要做的事，复制后粘贴到 OpenCode 对话框发送。工作台不会自动发送内容。</p><textarea id="task" aria-label="任务内容" rows="6" maxlength="4096">${esc(body)}</textarea><div class="buttons">${btn('close','','取消','secondary')}${btn('taskCopy','',field('copy','复制任务'),'primary')}</div>`);
+  show('交给对话处理',`<p class="explain">补充要做的事，复制后粘贴到 OpenCode 对话框发送。工作台不会自动发送内容。在资源管理器里复制文件或文件夹后，在这里按 Ctrl+V 可以加入它们的路径。</p><textarea id="task" aria-label="任务内容" rows="6" maxlength="4096">${esc(body)}</textarea><div class="buttons">${btn('clipFiles','',field('folder','粘贴文件'),'secondary','加入在资源管理器里复制的文件或文件夹')}${btn('close','','取消','secondary')}${btn('taskCopy','',field('copy','复制任务'),'primary')}</div>`);
   $('#task').focus();
 }
 function help(){
@@ -408,8 +482,8 @@ function openSuggest(){
   const choice=(type,val,ico,title,hint)=>btn(type,val,icon(ico,17)+`<b class="clip">${esc(title)}</b><small>${esc(hint)}</small>`,'choice');
   let items='';
   if(plan){
-    const k=plan.type, names={window:'打开独立窗口',folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',searchPrompt:'输入关键词',new:'新建'};
-    items+=choice(k==='folder'?'browse':k,plan.value,{window:'external',folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
+    const k=plan.type, names={window:'打开独立窗口',scene:'运行场景',folder:'打开目录',go:'切换页面',app:'启动应用',allApps:'Windows 应用列表',search:'搜索文件',searchPrompt:'输入关键词',new:'新建'};
+    items+=choice(k==='folder'?'browse':k,plan.value,{window:'external',scene:'play',folder:'folder',go:plan.value,app:'apps',allApps:'apps',search:'search',searchPrompt:'search',new:'plus'}[k],text,names[k]);
   }
   if(text){
     items+=store.apps.filter(a=>a.id!==plan?.value&&(a.name.toLowerCase().replace(/\s/g,'').includes(key)||a.curated&&a.id.includes(key))).slice(0,4).map(a=>choice('app',a.id,'apps',a.name,'启动应用')).join('');
@@ -498,6 +572,41 @@ async function act(action,value){
       return afterSave(f,'已另存工作副本');
     }
     case 'new':return newFile(value);
+    case 'pinProject':{
+      const on=!projectPinned(value);
+      store.pins=await api('pin',{kind:'project',value,on});
+      toast(on?'已加到常用项目':'已从常用项目移除');
+      // Redrawing the dev page must not jump the list back to where it was when the page was left.
+      if(view==='dev')projectScroll=$('#projectList')?.scrollTop||0;
+      if(modal.open)modal.close();render();return;
+    }
+    case 'ideOpen': return ideDialog(value);
+    case 'ideOpenWith':{
+      const [path,ide]=JSON.parse(value);
+      await api('ideOpen',{path,ide});
+      modal.close();return toast('正在用 '+(store.ides.find(t=>t.id===ide)?.name||'开发工具')+' 打开 '+baseName(path));
+    }
+    case 'scene':{
+      const result=await api('sceneRun',{name:value});
+      if(result.ok)return toast(`已启动「${value}」：${result.count} 项`);
+      const nameOf=step=>step.type==='app'?(store.apps.find(a=>a.id===step.value)?.name||step.value):(label(step.value)||baseName(step.value));
+      return show('场景没有全部启动',`<p class="explain">「${esc(value)}」里有 ${result.failed.length} 项没有打开，其余已启动。</p>${result.failed.map(step=>`<div class="fileRow"><span class="fileName"><b>${esc(nameOf(step))}</b><small>${esc(step.error||'位置不可访问')}</small></span></div>`).join('')}<div class="buttons">${btn('scenes','','管理场景','secondary')}${btn('close','','知道了','primary')}</div>`);
+    }
+    case 'scenes': return scenesDialog();
+    case 'sceneForm': return sceneForm(value||null);
+    case 'sceneDelete': return show('删除场景',`<p class="explain">确定删除「${esc(value)}」？只删除这个场景，不影响应用和目录。</p><div class="buttons">${btn('close','','取消','secondary')}${btn('sceneDeleteYes',value,field('trash','删除'),'primary')}</div>`);
+    case 'sceneDeleteYes':{
+      const saved=await api('sceneDelete',{name:value});
+      store.scenes=saved.scenes;store.sceneWarning=saved.warning;
+      modal.close();toast('已删除场景');return render();
+    }
+    case 'clipFiles':{
+      const data=await pasteFiles();
+      if(!data.total)toast('剪贴板里没有文件。请先在资源管理器里选中文件或文件夹，按 Ctrl+C');
+      else if(!data.items.length)toast(`剪贴板里的 ${data.total} 个位置不在工作台可浏览的范围（隐藏、系统目录或本地磁盘之外）`);
+      else toast(`已加入 ${data.items.length} 个路径`);
+      return;
+    }
     case 'pin':case 'star':{
       const kind=action==='pin'?'dir':'app',on=!store.pins[kind].includes(value);
       store.pins=await api('pin',{kind,value,on});
@@ -515,7 +624,7 @@ document.addEventListener('click',async e=>{
   if(button.closest('#suggest')){hideSuggest();q.value='';q.blur();}
   const action=button.dataset.action;
   if(!ready && !['refresh','help','close','menu','window','taskCopy','assign'].includes(action))return;
-  const lock=['copy','edit','window','app','allApps','tool','folder','pin','star'].includes(action);
+  const lock=['copy','edit','window','app','allApps','tool','folder','pin','star','pinProject','ideOpenWith','scene','sceneDeleteYes','clipFiles'].includes(action);
   if(busy && lock)return;
   if(lock){busy=true;button.disabled=true;}
   try{await act(action,button.dataset.value||'');}
@@ -533,6 +642,17 @@ document.addEventListener('submit',async e=>{
     const t=form.querySelector('input').value.trim();
     if(t)await go('files',{path:currentPath,search:t});return;
   }
+  if(form.id==='sceneForm'&&!busy){
+    busy=true;
+    const submit=form.querySelector('button[type=submit]');submit.disabled=true;
+    try{
+      const steps=[...scenePicked].map(key=>{const i=key.indexOf(':');return {type:key.slice(0,i),value:key.slice(i+1)};});
+      const saved=await api('sceneSave',{name:$('#sceneName').value,steps:JSON.stringify(steps),previous:sceneEditing});
+      store.scenes=saved.scenes;store.sceneWarning=saved.warning;
+      modal.close();toast('场景已保存');render();
+    }catch(err){errorMessage(err);}
+    finally{busy=false;submit.disabled=false;}
+  }
   if(form.id==='createForm'&&!busy){
     busy=true;
     const submit=form.querySelector('button[type=submit]');submit.disabled=true;
@@ -543,18 +663,37 @@ document.addEventListener('submit',async e=>{
     finally{busy=false;submit.disabled=false;}
   }
 });
-document.addEventListener('change',e=>{if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}});
+document.addEventListener('change',e=>{
+  if(e.target.id==='sort'){sort=e.target.value;go('files',{path:currentPath});}
+  // Choices in the scene form are kept in a set, so filtering the app list does not drop them.
+  if(e.target.matches('#sceneForm input[type=checkbox]')){
+    const key=e.target.dataset.type+':'+e.target.dataset.value;
+    if(e.target.checked)scenePicked.add(key);else scenePicked.delete(key);
+    // A step that was only listed because it had gone disappears as soon as it is unticked.
+    if(e.target.closest('.pick.gone'))$('#sceneAppList').innerHTML=sceneAppRows(),$('#sceneDirList').innerHTML=sceneDirRows();
+  }
+});
+document.addEventListener('paste',e=>{
+  if(e.target.id==='task'&&e.clipboardData&&[...e.clipboardData.types].includes('Files')&&!busy){
+    e.preventDefault();busy=true;
+    act('clipFiles','').catch(errorMessage).finally(()=>{busy=false;});
+  }
+});
 // Long lists are rebuilt in one pass after a pause in typing, instead of once per keystroke.
 document.addEventListener('input',e=>{
   if(e.target.id==='projectSearch'){
     projectQuery=e.target.value;clearTimeout(projectTyping);projectTyping=setTimeout(()=>{if(view==='dev')drawProjects();},120);
   }else if(e.target.id==='appSearch'){
     appQuery=e.target.value;clearTimeout(appTyping);appTyping=setTimeout(()=>{if(view==='apps')drawApps();},120);
+  }else if(e.target.id==='sceneAppSearch'){
+    sceneTerm=e.target.value;clearTimeout(sceneTyping);sceneTyping=setTimeout(()=>{const list=$('#sceneAppList');if(list&&modal.open)list.innerHTML=sceneAppRows();},120);
   }
 });
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;
+  // Enter in the app search only refreshes the list; it must not save the scene form.
+  if(e.target.id==='sceneAppSearch'&&e.key==='Enter'){e.preventDefault();clearTimeout(sceneTyping);$('#sceneAppList').innerHTML=sceneAppRows();return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!modal.open){e.preventDefault();q.focus();q.select();openSuggest();}
   if(e.key==='Escape'){hideSuggest();menu(false);q.blur();}
   if(!suggestions.hidden&&['ArrowDown','ArrowUp'].includes(e.key)){

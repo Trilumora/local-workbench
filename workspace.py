@@ -19,6 +19,7 @@ OPENABLE = {'.docx', '.xlsx', '.pptx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', 
 SKIP = {'node_modules', 'venv', '__pycache__', 'appdata', 'windows', 'program files', 'program files (x86)', 'programdata', 'system volume information', 'target', 'dist', 'build'}
 HIDDEN = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_SYSTEM | stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_OFFLINE
 HIDDEN_PREFIXES = ('.', '~$')
+PIN_KINDS = ('dir', 'app', 'project')
 PROJECT_SKIP = SKIP | {'unpackage', 'site-packages', 'bower_components', 'miniprogram_npm', 'vendor',
                        '__macosx', 'obj', 'out', 'windowsapps', '$recycle.bin', 'coverage', 'wegameapps', 'steamapps'}
 MSYS_PACKAGES = {'usr', 'mingw32', 'mingw64', 'ucrt64', 'clang64', 'clangarm64'}
@@ -64,6 +65,14 @@ def describe(p, info=None):
                 size=None if folder else info.st_size, mtime=info.st_mtime,
                 copyable=not folder and p.suffix.lower() in COPYABLE,
                 openable=not folder and p.suffix.lower() in OPENABLE)
+
+
+def scene_name(text):
+    """Scene names are labels, not file names: any visible text in one line is fine."""
+    name = str(text).strip()
+    if not name or len(name) > 30 or re.search(r'[\x00-\x1f\x7f]', name):
+        raise ValueError('场景名称需要 1 到 30 个字符，不能包含换行等控制字符')
+    return name
 
 
 class Workspace:
@@ -310,34 +319,123 @@ class Workspace:
             obj = json.loads(self.checked(p, private=True).read_text(encoding='utf-8-sig'))
             if not isinstance(obj, dict):
                 raise ValueError
-            for key in ('dir', 'app'):
-                values = obj.get(key)
+            for key in PIN_KINDS:
+                # Favorites written before projects existed simply have no project list.
+                values = obj.get(key, [] if key == 'project' else None)
                 if not isinstance(values, list) or len(values) > 40 or not all(isinstance(v, str) for v in values):
                     raise ValueError
-            pins = {key: obj[key] for key in ('dir', 'app')}
+            pins = {key: obj.get(key, []) for key in PIN_KINDS}
             json.dumps(pins, ensure_ascii=False).encode('utf-8')
             return pins
         except FileNotFoundError:
-            return dict(dir=[], app=[])
+            return {key: [] for key in PIN_KINDS}
         except (OSError, ValueError, RecursionError) as error:
             raise PinsUnavailable('暂时无法读取收藏，已保留原文件。请检查“工作台数据”里的“收藏.json”，修复后刷新。') from error
 
+    def _write_json(self, name, obj):
+        self.checked(self.data, private=True)
+        fd, temp = tempfile.mkstemp(dir=self.data, prefix='tmp', suffix='.json')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(obj, f, ensure_ascii=False)
+            os.replace(temp, self.data / name)
+        except BaseException:
+            # The handle is closed by now; never leave a half-written file next to the user's data.
+            Path(temp).unlink(missing_ok=True)
+            raise
+
     def pin(self, kind, value, enabled):
-        if kind not in ('dir','app') or not isinstance(enabled, bool):
+        if kind not in PIN_KINDS or not isinstance(enabled, bool):
             raise ValueError('无效的收藏操作')
-        if kind == 'dir' and enabled:
+        if kind in ('dir', 'project') and enabled:
             value = str(self.folder(value))
         with self.lock:
             pins = self.pins()
             values = pins[kind]
+            if kind == 'project' and enabled:
+                value = next((v for v in values if v.casefold() == value.casefold()), value)
             if enabled and value not in values:
                 if len(values) >= 40:
                     raise ValueError('此类收藏已达 40 项，请先取消其他收藏')
                 values.append(value)
             if not enabled and value in values:
                 values.remove(value)
-            self.checked(self.data, private=True)
-            with tempfile.NamedTemporaryFile(dir=self.data, mode='w', encoding='utf-8', delete=False) as f:
-                json.dump(pins, f, ensure_ascii=False)
-            os.replace(f.name, self.data / '收藏.json')
+            self._write_json('收藏.json', pins)
             return pins
+
+    def ide_memory(self):
+        """Which developer tool was last used for each project. A damaged file is treated as empty."""
+        try:
+            obj = json.loads(self.checked(self.data / '打开方式.json', private=True).read_text(encoding='utf-8-sig'))
+            if not isinstance(obj, dict) or len(obj) > 500 or not all(isinstance(k, str) and isinstance(v, str) and re.fullmatch(r'[a-z0-9]{1,24}', v) for k, v in obj.items()):
+                raise ValueError
+            return dict(obj)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError):
+            return {}
+
+    def remember_ide(self, path, ide):
+        if not isinstance(ide, str) or not re.fullmatch(r'[a-z0-9]{1,24}', ide):
+            raise ValueError('无效的开发工具')
+        key = str(path).casefold()
+        with self.lock:
+            memory = self.ide_memory()
+            self._write_json('打开方式.json', {key: ide, **{k: v for k, v in memory.items() if k != key}})
+
+    def scenes(self):
+        try:
+            return self._checked_scenes(json.loads(self.checked(self.data / '场景.json', private=True).read_text(encoding='utf-8-sig')))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, RecursionError) as error:
+            raise ValueError('暂时无法读取“工作台数据”里的“场景.json”，请检查后重试。') from error
+
+    @staticmethod
+    def _checked_scenes(scenes):
+        if not isinstance(scenes, list) or len(scenes) > 20:
+            raise ValueError
+        for scene in scenes:
+            steps = scene.get('steps') if isinstance(scene, dict) else None
+            if not isinstance(scene, dict) or scene_name(scene.get('name')) != scene.get('name') or not isinstance(steps, list) or len(steps) > 12:
+                raise ValueError
+            for step in steps:
+                if not isinstance(step, dict) or step.get('type') not in ('app', 'folder') or not isinstance(step.get('value'), str) or not 1 <= len(step['value']) <= (80 if step['type'] == 'app' else 260):
+                    raise ValueError
+        return scenes
+
+    def save_scene(self, name, steps, previous=None):
+        name = scene_name(name)
+        clean = []
+        for step in steps if isinstance(steps, list) else []:
+            kind = step.get('type') if isinstance(step, dict) else None
+            if kind not in ('app', 'folder') or not isinstance(step.get('value'), str) or not 1 <= len(step['value']) <= (80 if kind == 'app' else 260):
+                raise ValueError('场景步骤无效')
+            value = str(self.folder(step['value'])) if step['type'] == 'folder' else step['value'].strip()
+            if not value or re.search(r'[\x00-\x1f]', value):
+                raise ValueError('场景步骤无效')
+            clean.append(dict(type=step['type'], value=value))
+        if not 1 <= len(clean) <= 12:
+            raise ValueError('每个场景需要 1 到 12 个步骤')
+        with self.lock:
+            scenes = self.scenes()
+            names = {scene['name'] for scene in scenes}
+            if previous is not None:
+                if previous not in names:
+                    raise ValueError('要修改的场景不存在')
+                names.discard(previous)
+            if name in names:
+                raise ValueError('已有同名的场景，请换一个名称')
+            if previous is None and len(scenes) >= 20:
+                raise ValueError('最多保存 20 个场景，请先删除不用的场景')
+            updated = dict(name=name, steps=clean)
+            # Editing keeps the scene where it was in the list.
+            scenes = [updated if scene['name'] == previous else scene for scene in scenes] if previous is not None else [*scenes, updated]
+            self._write_json('场景.json', scenes)
+
+    def delete_scene(self, name):
+        with self.lock:
+            scenes = self.scenes()
+            if name not in {scene['name'] for scene in scenes}:
+                raise ValueError('没有这个场景')
+            self._write_json('场景.json', [scene for scene in scenes if scene['name'] != name])

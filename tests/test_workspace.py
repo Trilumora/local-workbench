@@ -206,6 +206,66 @@ class WorkTests(unittest.TestCase):
         (project / 'go.mod').touch()
         self.assertEqual([r['path'] for r in self.ws.projects()], [str(project)])
 
+    def test_project_pins_extend_favorites_without_breaking_older_files(self):
+        self.ws.data.joinpath('收藏.json').write_text('{"dir":[],"app":["word"]}', encoding='utf-8')
+        self.assertEqual(self.ws.pins(), dict(dir=[], app=['word'], project=[]))
+        project = self.home / '小程序'
+        project.mkdir()
+        self.ws.pin('project', str(project), True)
+        self.ws.pin('project', str(project).upper(), True)
+        # Each kind keeps its own list; pinning a project must not touch the other two.
+        self.assertEqual(self.ws.pins(), dict(dir=[], app=['word'], project=[str(project)]))
+        self.assertEqual(self.ws.pins()['project'], [str(project)])
+        self.ws.pin('project', str(project), False)
+        self.assertEqual(self.ws.pins()['project'], [])
+        for bad in (str(self.source), str(self.ws.data), str(self.root / '不存在')):
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                self.ws.pin('project', bad, True)
+
+    def test_remembered_developer_tool_is_kept_per_project_and_survives_a_damaged_file(self):
+        self.assertEqual(self.ws.ide_memory(), {})
+        self.ws.remember_ide(str(self.home), 'idea')
+        self.assertEqual(self.ws.ide_memory(), {str(self.home).casefold(): 'idea'})
+        self.ws.data.joinpath('打开方式.json').write_text('{', encoding='utf-8')
+        self.assertEqual(self.ws.ide_memory(), {})
+        with self.assertRaises(ValueError):
+            self.ws.remember_ide(str(self.home), 'not a tool')
+
+    def test_scenes_are_validated_persisted_and_bounded(self):
+        self.assertEqual(self.ws.scenes(), [])
+        steps = [dict(type='app', value='weixin'), dict(type='folder', value=str(self.home))]
+        self.ws.save_scene('上班', steps)
+        self.ws.save_scene('下班', [dict(type='folder', value=str(self.ws.output))])
+        self.assertEqual([s['name'] for s in self.ws.scenes()], ['上班', '下班'])
+        self.assertEqual(self.ws.scenes()[0]['steps'], steps)
+        for name, bad in [('', steps), ('x' * 31, steps), ('a\nb', steps), ('   ', steps), ('ok', 'nope'), ('ok', [dict(type='shell', value='x')]),
+                          ('ok', [dict(type='folder', value=str(self.ws.data))]), ('ok', [dict(type='app', value='x' * 81)]), ('ok', steps * 7)]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.ws.save_scene(name, bad)
+        self.ws.save_scene('8:30 早会', steps)
+        self.assertIn('8:30 早会', [s['name'] for s in self.ws.scenes()])
+        self.ws.delete_scene('8:30 早会')
+        with self.assertRaises(ValueError):
+            self.ws.save_scene('上班', steps)
+        self.ws.save_scene('工作日', [dict(type='folder', value=str(self.ws.dev))], previous='上班')
+        self.assertEqual([s['name'] for s in self.ws.scenes()], ['工作日', '下班'])
+        self.ws.delete_scene('下班')
+        self.assertEqual([s['name'] for s in self.ws.scenes()], ['工作日'])
+        with self.assertRaises(ValueError):
+            self.ws.delete_scene('没有')
+        self.ws.data.joinpath('场景.json').write_text('{', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.ws.scenes()
+
+    def test_failed_writes_leave_no_temporary_file_behind(self):
+        before = {p.name for p in self.ws.data.iterdir()}
+        self.ws.pin('dir', str(self.home), True)
+        # A lone surrogate cannot be encoded, so the write fails half way.
+        with self.assertRaises(ValueError):
+            self.ws.pin('app', '\ud800', True)
+        self.assertEqual({p.name for p in self.ws.data.iterdir()} - before, {'收藏.json'})
+        self.assertEqual(self.ws.pins(), dict(dir=[str(self.home)], app=[], project=[]))
+
     def test_metadata_search_recents_and_projects(self):
         project = self.home / '小程序'
         project.mkdir()

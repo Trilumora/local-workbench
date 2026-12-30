@@ -7,6 +7,40 @@
   <script defer src="/commands.js"></script><script defer src="/app.js"></script>
 </head>
 <body>
+  <div id="backdrop" aria-hidden="true">
+    <i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i><i class="blob b5"></i>
+        <svg class="deco deco-top" viewBox="0 0 150 72" preserveAspectRatio="xMidYMid meet">
+      <g class="cloud" fill="#fff" opacity=".8"><circle cx="52" cy="47" r="15"/><circle cx="72" cy="34" r="21"/><circle cx="94" cy="47" r="15"/><rect x="48" y="47" width="100" height="17" rx="8.5"/></g>
+      <path class="spark" d="M0 -12C1.5 -3.5 3.5 -1.5 12 0 3.5 1.5 1.5 3.5 0 12-1.5 3.5 -3.5 1.5-12 0-3.5 -1.5 -1.5 -3.5 0-12Z" transform="translate(128 18) scale(.5)"/>
+      <circle cx="140" cy="52" r="2.6" fill="#fff" opacity=".7"/>
+</svg>
+    <svg class="deco deco-band" viewBox="0 0 260 58" preserveAspectRatio="xMaxYMid meet">
+      <g class="rainbow" fill="none" stroke-linecap="round" opacity=".66" transform="translate(92 56)">
+        <path d="M-38 0A38 38 0 0 1 38 0" stroke="#ffb3c1" stroke-width="7"/>
+        <path d="M-28 0A28 28 0 0 1 28 0" stroke="#ffe29a" stroke-width="7"/>
+        <path d="M-18 0A18 18 0 0 1 18 0" stroke="#a9e6c8" stroke-width="7"/>
+      </g>
+      <path class="spark" d="M0 -12C1.5 -3.5 3.5 -1.5 12 0 3.5 1.5 1.5 3.5 0 12-1.5 3.5 -3.5 1.5-12 0-3.5 -1.5-1.5 -3.5 0-12Z" transform="translate(16 18) scale(.7)"/>
+      <path d="M0 3C-1 1-4-1-4-3.2A2.2 2.2 0 0 1 0-4.6 2.2 2.2 0 0 1 4-3.2C4-1 1 1 0 3Z" transform="translate(152 30) scale(2.6)" fill="#ff9fb8" opacity=".75"/>
+      <circle cx="196" cy="12" r="3" fill="#fff" opacity=".75"/>
+          <path class="spark" d="M0 -12C1.5 -3.5 3.5 -1.5 12 0 3.5 1.5 1.5 3.5 0 12-1.5 3.5 -3.5 1.5-12 0-3.5 -1.5-1.5 -3.5 0-12Z" transform="translate(236 40) scale(.55)"/>
+</svg>
+<svg class="deco deco-bottom" viewBox="0 0 520 120" preserveAspectRatio="xMinYMax meet">
+      <g class="cloud" fill="#fff" opacity=".62"><circle cx="80" cy="94" r="22"/><circle cx="108" cy="80" r="30"/><circle cx="138" cy="94" r="22"/><rect x="76" y="94" width="88" height="22" rx="11"/></g>
+      <path class="spark" d="M0 -12C1.5 -3.5 3.5 -1.5 12 0 3.5 1.5 1.5 3.5 0 12-1.5 3.5 -3.5 1.5-12 0-3.5 -1.5-1.5 -3.5 0-12Z" transform="translate(196 84) scale(.9)"/>
+      <path d="M0 3C-1 1-4-1-4-3.2A2.2 2.2 0 0 1 0-4.6 2.2 2.2 0 0 1 4-3.2C4-1 1 1 0 3Z" transform="translate(240 100) scale(2.4) rotate(-14)" fill="#ff9fb8" opacity=".7"/>
+      <circle cx="300" cy="92" r="4" fill="#fff" opacity=".65"/><circle cx="40" cy="60" r="3" fill="#fff" opacity=".65"/>
+</svg>
+  </div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="buddy" viewBox="0 0 64 64">
+      <polygon points="32,10 39.4,23.9 54.8,26.6 43.9,37.9 46.1,53.4 32,46.5 17.9,53.4 20.1,37.9 9.2,26.6 24.7,23.9" fill="#ffd978" stroke="#ffd978" stroke-width="7" stroke-linejoin="round"/>
+      <circle cx="26" cy="33" r="2.4" fill="#4a4258"/><circle cx="38" cy="33" r="2.4" fill="#4a4258"/>
+      <circle cx="25.3" cy="32.3" r=".8" fill="#fff"/><circle cx="37.3" cy="32.3" r=".8" fill="#fff"/>
+      <ellipse cx="22" cy="37.6" rx="3" ry="1.8" fill="#ff9fb3" opacity=".8"/><ellipse cx="42" cy="37.6" rx="3" ry="1.8" fill="#ff9fb3" opacity=".8"/>
+      <path d="M29.6 37.6q2.4 2.4 4.8 0" fill="none" stroke="#4a4258" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+  </svg>
   <aside id="rail">
     <button class="brand" data-action="go" data-value="home"><img src="/mark.svg" alt="" width="34" height="34">本机工作台</button>
     <nav id="nav" aria-label="主导航"></nav>

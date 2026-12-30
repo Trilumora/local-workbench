@@ -2,6 +2,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from threading import Event, Thread
 import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -68,7 +69,7 @@ class ServerTests(unittest.TestCase):
                     self.assertEqual(code, 200)
                     info = json.loads(data)
                     self.assertTrue(info['apps'])
-                    self.assertEqual(info['pins'], {'dir': [], 'app': []})
+                    self.assertEqual(info['pins'], {'dir': [], 'app': [], 'project': []})
                     self.assertIn('收藏.json', info['pinWarning'])
                 code, msg = self.call('/api/pin', {'kind':'dir','value':str(self.app.ws.output),'on':True})
                 self.assertEqual(code, 400)
@@ -228,3 +229,97 @@ class ServerTests(unittest.TestCase):
                     self.assertEqual(other.apply('refresh', {})['appWarning'], '')
             finally:
                 other.server_close()
+
+    def test_project_pin_and_developer_tool_open_are_limited_to_listed_projects(self):
+        project = self.temp.name + r'\源码'
+        Path(project).mkdir()
+        with patch.object(self.app.ws, 'projects', return_value=[dict(name='源码', path=project.upper(), tags=['Git'], role='主项目', folder=True)]):
+            self.app.apply('projects', {'refresh': True})
+            self.app.project_index.worker.join(3)
+        self.assertEqual(self.call('/api/pin', {'kind': 'project', 'value': project, 'on': True})[0], 200)
+        self.assertEqual(self.app.ws.pins()['project'], [project.upper()])
+        self.assertEqual(self.call('/api/pin', {'kind': 'project', 'value': self.temp.name, 'on': True})[0], 400)
+        self.assertEqual(self.call('/api/pin', {'kind': 'project', 'value': 'C:\\Windows', 'on': False})[0], 200)
+        tools = [dict(id='idea', name='IntelliJ IDEA', path=r'C:\Tools\idea64.exe', kind='jetbrains'), dict(id='cursor', name='Cursor', path=r'C:\Tools\cursor.exe', kind='vscode')]
+        with patch.object(self.app, 'ides', tools), patch('machine.open_project') as open_project:
+            found = json.loads(self.call('/api/ideFor', {'path': project})[1])
+            self.assertEqual((found['default'], [t['id'] for t in found['ides']]), ('idea', ['idea', 'cursor']))
+            self.assertEqual(self.call('/api/ideOpen', {'path': project, 'ide': 'cursor'})[0], 200)
+            open_project.assert_called_once_with(tools[1], project.upper())
+            self.assertEqual(json.loads(self.call('/api/ideFor', {'path': project})[1])['remembered'], 'cursor')
+            self.assertEqual(json.loads(self.call('/api/ideFor', {'path': project})[1])['default'], 'cursor')
+            for bad in ({'path': self.temp.name, 'ide': 'cursor'}, {'path': project, 'ide': 'vscode'}, {'path': project, 'ide': r'C:\Windows\System32\cmd.exe'}, {'ide': 'cursor'}):
+                with self.subTest(bad=bad), self.assertRaises((ValueError, KeyError)):
+                    self.app.apply('ideOpen', bad)
+            self.assertEqual(open_project.call_count, 1)
+        self.assertEqual(self.app.ws.ide_memory(), {project.casefold(): 'cursor'})
+
+    def test_scenes_are_saved_listed_run_and_deleted(self):
+        steps = json.dumps([dict(type='app', value='excel'), dict(type='folder', value=str(self.app.ws.output))])
+        self.assertEqual(self.call('/api/scenes', {})[0], 200)
+        self.assertEqual([s['name'] for s in json.loads(self.call('/api/scenes', {})[1])['scenes']], [])
+        self.assertEqual(self.call('/api/sceneSave', {'name': '上班', 'steps': steps})[0], 200)
+        self.assertEqual(self.call('/api/sceneSave', {'name': '上班', 'steps': steps})[0], 400)
+        self.assertEqual(self.call('/api/sceneSave', {'name': '坏', 'steps': 'not json'})[0], 400)
+        self.assertEqual([s['name'] for s in json.loads(self.call('/api/start', {})[1])['scenes']], ['上班'])
+        with patch('machine.launch') as launch, patch('server.os.startfile') as start:
+            self.assertEqual(json.loads(self.call('/api/sceneRun', {'name': '上班'})[1]), {'ok': True, 'failed': [], 'name': '上班', 'count': 2})
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[1], 'excel')
+            start.assert_called_once_with(str(self.app.ws.output))
+        without_excel = {key: value for key, value in self.app.apps.items() if key != 'excel'}
+        with patch.object(self.app, 'apps', without_excel), patch('machine.launch', side_effect=ValueError('找不到该应用')) as launch, patch('server.os.startfile') as start:
+            result = json.loads(self.call('/api/sceneRun', {'name': '上班'})[1])
+            self.assertEqual((result['ok'], len(result['failed'])), (False, 1))
+            self.assertEqual(launch.call_args.args[0], without_excel)
+            start.assert_called_once()
+        self.assertEqual(self.call('/api/sceneRun', {'name': '没有'})[0], 400)
+        folder_only = json.dumps([dict(type='folder', value=str(self.app.ws.output))])
+        self.assertEqual(self.call('/api/sceneSave', {'name': '只开目录', 'steps': folder_only})[0], 200)
+        with patch('server.os.startfile', side_effect=FileNotFoundError(2, 'missing')):
+            result = json.loads(self.call('/api/sceneRun', {'name': '只开目录'})[1])
+        self.assertEqual((result['ok'], result['failed'][0]['error']), (False, '目录不存在或已被移动'))
+        self.assertEqual(self.call('/api/sceneDelete', {'name': '上班'})[0], 200)
+        self.assertEqual(self.call('/api/sceneDelete', {'name': '上班'})[0], 400)
+
+    def test_pasted_files_are_returned_only_from_allowed_locations(self):
+        sample = self.app.ws.output / '说明.txt'
+        sample.write_text('x', encoding='utf-8')
+        hidden = Path(self.temp.name) / '.secret'
+        hidden.write_text('x', encoding='utf-8')
+        with patch('machine.clipboard_paths', return_value=[str(sample), str(hidden), str(self.app.ws.data), str(sample)]):
+            result = json.loads(self.call('/api/clipFiles', {})[1])
+        self.assertEqual([item['name'] for item in result['items']], ['说明.txt'])
+        with patch('machine.clipboard_paths', side_effect=OSError('剪贴板正被其他程序占用')):
+            self.assertEqual(self.call('/api/clipFiles', {})[0], 409)
+
+    def test_pinned_projects_open_before_the_project_list_is_loaded(self):
+        project = self.temp.name + r'\首页项目'
+        Path(project).mkdir()
+        with patch('machine.catalog', return_value=({}, '')):
+            fresh = server.make(Path(self.temp.name) / 'fresh', 0, drives=[Path(self.temp.name)])
+            try:
+                fresh.ides = [dict(id='idea', name='IntelliJ IDEA', path=r'C:\Tools\idea64.exe', kind='jetbrains')]
+                with self.assertRaises(ValueError):
+                    fresh.apply('ideFor', {'path': project})
+                fresh.ws.pin('project', project, True)
+                found = fresh.apply('ideFor', {'path': project.upper()})
+                self.assertEqual((found['default'], found['status']), ('idea', None))
+                with patch('machine.open_project') as open_project, patch.object(fresh.ws, 'remember_ide', side_effect=ValueError('disk full')):
+                    # The tool already started, so a failed note-taking must not turn into an error.
+                    self.assertEqual(fresh.apply('ideOpen', {'path': project, 'ide': 'idea'}), {'ok': True})
+                    open_project.assert_called_once_with(fresh.ides[0], project)
+                self.assertEqual(fresh.apply('pin', {'kind': 'project', 'value': project, 'on': True})['project'], [project])
+                shutil.rmtree(project)
+                with self.assertRaises((ValueError, OSError)):
+                    fresh.apply('ideFor', {'path': project})
+            finally:
+                fresh.server_close()
+
+    def test_clipboard_report_counts_what_was_copied_and_skips_vanished_files(self):
+        sample = self.app.ws.output / '说明.txt'
+        sample.write_text('x', encoding='utf-8')
+        missing = self.app.ws.output / '已消失.txt'
+        with patch('machine.clipboard_paths', return_value=[str(sample), str(missing), str(self.app.ws.data)]):
+            result = json.loads(self.call('/api/clipFiles', {})[1])
+        self.assertEqual((result['total'], [item['name'] for item in result['items']]), (3, ['说明.txt']))

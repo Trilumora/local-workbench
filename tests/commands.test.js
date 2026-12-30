@@ -49,6 +49,24 @@ test('开始菜单里的应用按名称启动',()=>{
   assert.deepEqual(match('打开 clash verge',sample),{type:'app',value:'1a2b3c4d5e6f'});
   assert.equal(match('打开QQ音乐',sample),null);
 });
+test('场景可以用名字或“开始 + 名字”运行',()=>{
+  const scenes={...data,scenes:[{name:'上班',steps:[]},{name:'周末 整理',steps:[]}]};
+  assert.deepEqual(match('开始上班',scenes),{type:'scene',value:'上班'});
+  assert.deepEqual(match('执行 上班',scenes),{type:'scene',value:'上班'});
+  assert.deepEqual(match('运行场景 周末整理',scenes),{type:'scene',value:'周末 整理'});
+  assert.deepEqual(match('上班',scenes),{type:'scene',value:'上班'});
+  assert.equal(match('开始',scenes),null);
+  assert.equal(match('开始下班',scenes),null);
+  assert.equal(match('开始上班',data),null);
+  assert.deepEqual(match('打开下载目录',scenes),{type:'folder',value:'D:\\下载'});
+});
+test('「打开 + 名字」仍然打开应用，场景只在裸名字或带动词时匹配',()=>{
+  const both={...data,apps:[...data.apps,{id:'wechat',name:'微信'}],scenes:[{name:'微信',steps:[]}]};
+  assert.deepEqual(match('打开微信',both),{type:'app',value:'wechat'});
+  assert.deepEqual(match('启动微信',both),{type:'app',value:'wechat'});
+  assert.deepEqual(match('微信',both),{type:'scene',value:'微信'});
+  assert.deepEqual(match('开始微信',both),{type:'scene',value:'微信'});
+});
 test('磁盘和绝对目录在本机浏览，并可准备对话任务',()=>{
   assert.deepEqual(match('打开 C 盘',data),{type:'folder',value:'C:\\'});
   assert.deepEqual(match('进入 C:\\Dev\\My App',data),{type:'folder',value:'C:\\Dev\\My App'});
