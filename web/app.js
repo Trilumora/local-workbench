@@ -45,7 +45,8 @@ function btn(action,value,body,cls='',title='') {
 }
 const mini=(action,value,i,label,cls='')=>btn(action,value,icon(i,17),'mini '+cls,label);
 const more=(target,label='查看全部')=>btn('go',target,label+icon('right',14),'more');
-const empty=text=>`<div class="empty">${esc(text)}</div>`;
+const buddy=(size=44)=>`<svg class="buddy" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><use href="#buddy"/></svg>`;
+const empty=text=>`<div class="empty">${buddy()}<span>${esc(text)}</span></div>`;
 const panel=(name,content,extra='',cls='')=>`<section class="box ${cls}"><div class="boxTitle"><h2>${name}</h2>${extra}</div>${content}</section>`;
 const field=(i,name)=>`<span class="inline">${icon(i,16)}${name}</span>`;
 const attr=(s)=>esc(s).replaceAll('`','&#96;');
@@ -80,7 +81,7 @@ function buildNav(){
 }
 function pageTitle(actions=''){
   const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
-  return `<div class="pageTitle"><div><h1>${pages[view]}</h1>${view==='home'?`<span class="date">${date}</span>`:''}</div><div class="headingActions">${actions}</div></div>`;
+  return `<div class="pageTitle"><div><h1>${pages[view]}</h1>${view==='home'?`<span class="date">${date}</span>${buddy(34)}`:''}</div><div class="headingActions">${actions}</div></div>`;
 }
 const live=()=>`<span class="live"><i class="dot"></i>实时更新 <span id="sampleTime"></span></span>`;
 function graph(values,key,color) {
