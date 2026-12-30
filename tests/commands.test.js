@@ -60,6 +60,13 @@ test('场景可以用名字或“开始 + 名字”运行',()=>{
   assert.equal(match('开始上班',data),null);
   assert.deepEqual(match('打开下载目录',scenes),{type:'folder',value:'D:\\下载'});
 });
+test('「打开 + 名字」仍然打开应用，场景只在裸名字或带动词时匹配',()=>{
+  const both={...data,apps:[...data.apps,{id:'wechat',name:'微信'}],scenes:[{name:'微信',steps:[]}]};
+  assert.deepEqual(match('打开微信',both),{type:'app',value:'wechat'});
+  assert.deepEqual(match('启动微信',both),{type:'app',value:'wechat'});
+  assert.deepEqual(match('微信',both),{type:'scene',value:'微信'});
+  assert.deepEqual(match('开始微信',both),{type:'scene',value:'微信'});
+});
 test('磁盘和绝对目录在本机浏览，并可准备对话任务',()=>{
   assert.deepEqual(match('打开 C 盘',data),{type:'folder',value:'C:\\'});
   assert.deepEqual(match('进入 C:\\Dev\\My App',data),{type:'folder',value:'C:\\Dev\\My App'});

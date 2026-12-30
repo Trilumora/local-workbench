@@ -233,13 +233,32 @@ class DeveloperToolTests(unittest.TestCase):
     def test_opening_passes_the_folder_as_one_argument_without_a_shell(self):
         with patch('machine.subprocess.Popen') as popen, patch('machine.Path.is_file', return_value=True):
             machine.open_project(self.IDEA, r'C:\工作\项目 with spaces')
-            popen.assert_called_once_with([self.IDEA['path'], r'C:\工作\项目 with spaces'], cwd=r'C:\工作\项目 with spaces')
+            popen.assert_called_once_with([self.IDEA['path'], r'C:\工作\项目 with spaces'])
             machine.open_project(self.CURSOR, r'C:\工作\项目 with spaces')
             self.assertEqual(popen.call_args.args[0], [self.CURSOR['path'], r'C:\工作\项目 with spaces'])
-            self.assertTrue(all('shell' not in call.kwargs for call in popen.call_args_list))
+            self.assertTrue(all('shell' not in call.kwargs and 'cwd' not in call.kwargs for call in popen.call_args_list))
         with patch('machine.Path.is_file', return_value=False):
             with self.assertRaises(OSError):
                 machine.open_project(self.IDEA, r'C:\工作\项目')
+
+    def test_hbuilderx_open_result_is_recorded_for_the_next_visit(self):
+        cli = Path(r'C:\Tools\HBuilderX\cli.exe')
+        with patch('machine.subprocess.run', return_value=subprocess.CompletedProcess([], 1)) as run, patch('machine.time.sleep'):
+            self.assertFalse(machine._hbuilder_open(cli, r'C:\工作\uni 项目'))
+        self.assertEqual(machine.open_status(r'C:\工作\uni 项目'), dict(ok=False, error='HBuilderX 没有在 30 秒内响应，请先打开 HBuilderX 再试'))
+        with patch('machine.subprocess.run', return_value=subprocess.CompletedProcess([], 0)):
+            self.assertTrue(machine._hbuilder_open(cli, r'C:\工作\uni 项目'))
+        self.assertEqual(machine.open_status(r'C:\工作\UNI 项目'), dict(ok=True, error=''))
+        self.assertIsNone(machine.open_status(r'C:\other'))
+        self.assertEqual(run.call_args.kwargs['creationflags'], machine.CREATE_NO_WINDOW)
+
+    def test_clipboard_is_retried_briefly_while_another_program_holds_it(self):
+        clipboard = 'machine.win32clipboard.'
+        busy = pywintypes.error(5, 'OpenClipboard', '拒绝访问')
+        with patch(clipboard + 'OpenClipboard', side_effect=[busy, busy, None]) as opened, patch(clipboard + 'CloseClipboard') as closed, patch('machine.time.sleep') as sleep, \
+                patch(clipboard + 'IsClipboardFormatAvailable', return_value=False):
+            self.assertEqual(machine.clipboard_paths(), [])
+            self.assertEqual((opened.call_count, closed.call_count, sleep.call_count), (3, 1, 2))
 
     def test_hbuilderx_projects_open_through_its_cli_once_the_editor_is_up(self):
         cli = Path(r'C:\Tools\HBuilderX\cli.exe')

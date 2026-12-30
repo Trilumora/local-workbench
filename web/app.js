@@ -165,7 +165,7 @@ async function ideDialog(path){
   const title='用开发工具打开', summary=`<p class="explain"><b>${esc(baseName(path))}</b><br><span class="path">${esc(path)}</span></p>`;
   if(!info.ides.length)return show(title,summary+`<p class="hint">没有检测到可以用命令行打开项目的开发工具。支持 IntelliJ IDEA、WebStorm、PyCharm、PhpStorm、HBuilderX、VS Code 和 Cursor。</p><div class="buttons">${btn('close','','知道了','secondary')}</div>`);
   const ordered=[...info.ides].sort((a,b)=>(b.id===info.default)-(a.id===info.default));
-  show(title,summary+`<div class="actionList ideList">${ordered.map(t=>btn('ideOpenWith',JSON.stringify([path,t.id]),field('edit',t.name),t.id===info.default?'primary':'secondary',t.name)).join('')}</div><p class="hint">按项目里的文件推荐的工具排在前面，上次的选择会被记住。</p><div class="buttons">${btn('close','','取消','secondary')}</div>`);
+  show(title,summary+(info.status&&!info.status.ok?`<p class="hint warm">${esc(info.status.error)}</p>`:'')+`<div class="actionList ideList">${ordered.map(t=>btn('ideOpenWith',JSON.stringify([path,t.id]),field('edit',t.name),t.id===info.default?'primary':'secondary',t.name)).join('')}</div><p class="hint">按项目里的文件推荐的工具排在前面，上次的选择会被记住。</p><div class="buttons">${btn('close','','取消','secondary')}</div>`);
 }
 const sceneStepsText=scene=>scene.steps.map(step=>step.type==='app'?(store.apps.find(a=>a.id===step.value)?.name||'已失效的应用'):(label(step.value)||baseName(step.value))).join('、');
 function scenesDialog(){
@@ -173,15 +173,21 @@ function scenesDialog(){
   const list=(store.sceneWarning?`<p class="hint warm">${esc(store.sceneWarning)}</p>`:'')+(scenes.length?scenes.map(s=>`<div class="fileRow sceneRow">${btn('scene',s.name,`<span class="fileName"><b>${esc(s.name)}</b><small class="clip">${esc(sceneStepsText(s))}</small></span>`,'fileMain',`运行「${s.name}」`)}${mini('sceneForm',s.name,'edit','编辑场景')}${mini('sceneDelete',s.name,'trash','删除场景')}</div>`).join(''):empty('还没有场景'));
   show('一键场景',`<p class="explain">每个场景会依次启动选好的应用、打开选好的目录。</p>${list}<div class="buttons">${btn('close','','关闭','secondary')}${btn('sceneForm','',field('plus',scenes.length?'新建场景':'创建第一个场景'),'primary')}</div>`);
 }
+const pickRow=(type,value,body,gone=false)=>`<label class="pick${gone?' gone':''}"><input type="checkbox" data-type="${type}" data-value="${esc(value)}"${scenePicked.has(type+':'+value)?' checked':''}>${body}</label>`;
 function sceneAppRows(){
   const term=sceneTerm.trim().toLowerCase();
   // Only fixed-list and starred apps are listed until the user searches, so the form stays short.
   const pool=term?store.apps:store.apps.filter(a=>a.curated||store.pins.app.includes(a.id));
-  return pool.filter(a=>!term||a.name.toLowerCase().includes(term)).slice(0,60).map(a=>`<label class="pick"><input type="checkbox" data-type="app" data-value="${esc(a.id)}"${scenePicked.has('app:'+a.id)?' checked':''}><img width="22" height="22" alt="" src="/icon/${a.id}"><span class="clip">${esc(a.name)}</span></label>`).join('')||'<p class="hint">没有匹配的应用</p>';
+  const rows=pool.filter(a=>!term||a.name.toLowerCase().includes(term)).slice(0,60).map(a=>pickRow('app',a.id,`<img width="22" height="22" alt="" src="/icon/${a.id}"><span class="clip">${esc(a.name)}</span>`));
+  // A saved step whose app is no longer listed stays visible so it can be unticked instead of silently kept.
+  const gone=[...scenePicked].filter(key=>key.startsWith('app:')&&!store.apps.some(a=>'app:'+a.id===key)).map(key=>pickRow('app',key.slice(4),`<span class="placeIcon dev">${icon('apps',16)}</span><span class="clip">${esc(key.slice(4))}</span><small>已失效</small>`,true));
+  return [...rows,...gone].join('')||'<p class="hint">没有匹配的应用</p>';
 }
 function sceneDirRows(){
   const all=[...new Set([...store.places.map(p=>p.path),store.output,store.dev,...store.pins.dir,...(store.pins.project||[])].filter(Boolean))];
-  return all.map(p=>{const name=label(p),i=placeIcons[name]||'folder';return `<label class="pick"><input type="checkbox" data-type="folder" data-value="${esc(p)}"${scenePicked.has('folder:'+p)?' checked':''}><span class="placeIcon ${i}">${icon(i,16)}</span><span class="fileName"><b>${esc(name)}</b><small class="clip">${esc(p)}</small></span></label>`;}).join('');
+  const rows=all.map(p=>{const name=label(p),i=placeIcons[name]||'folder';return pickRow('folder',p,`<span class="placeIcon ${i}">${icon(i,16)}</span><span class="fileName"><b>${esc(name)}</b><small class="clip">${esc(p)}</small></span>`);});
+  const gone=[...scenePicked].filter(key=>key.startsWith('folder:')&&!all.includes(key.slice(7))).map(key=>pickRow('folder',key.slice(7),`<span class="placeIcon folder">${icon('folder',16)}</span><span class="fileName"><b>${esc(baseName(key.slice(7)))}</b><small class="clip">${esc(key.slice(7))}</small></span><small>已失效</small>`,true));
+  return [...rows,...gone].join('');
 }
 function sceneForm(name){
   const scene=(store.scenes||[]).find(s=>s.name===name)||null;
@@ -192,10 +198,10 @@ function sceneForm(name){
     <label for="sceneName">场景名称</label><input type="text" id="sceneName" required maxlength="30" value="${attr(scene?.name||'')}" placeholder="例如：上班" autocomplete="off">
     <label for="sceneAppSearch">要启动的应用</label>
     <div class="narrowSearch">${icon('search',16)}<input type="search" id="sceneAppSearch" placeholder="默认列出常用应用，输入名称可以搜索其他应用" autocomplete="off"></div>
-    <div id="sceneAppList" class="pickList">${sceneAppRows()}</div>
-    <label>要打开的目录</label>
-    <div id="sceneDirList" class="pickList">${sceneDirRows()}</div>
-    <p class="hint">最多 12 个步骤，运行时依次打开。</p>
+    <div id="sceneAppList" class="pickList" role="group" aria-label="要启动的应用">${sceneAppRows()}</div>
+    <div class="groupTitle" id="sceneDirTitle">要打开的目录</div>
+    <div id="sceneDirList" class="pickList" role="group" aria-labelledby="sceneDirTitle">${sceneDirRows()}</div>
+    <p class="hint">最多 12 个步骤，运行时依次打开。标为“已失效”的是以前选过、现在找不到的项目，去掉勾选即可。</p>
     <div class="buttons">${btn('close','','取消','secondary')}<button type="submit" class="primary">${icon('check',16)}保存场景</button></div></form>`);
   $('#sceneName').focus();
 }
@@ -207,7 +213,7 @@ async function pasteFiles(){
     const lines=data.items.map(item=>item.path).filter(p=>!box.value.split('\n').includes(p));
     if(lines.length)box.value=box.value.replace(/\s*$/,'')+(box.value.trim()?'\n':'')+lines.join('\n');
   }
-  return data.items;
+  return data;
 }
 function usageTime(){
   const min=Math.max(0,Math.floor((Date.now()/1000-store.device.boot)/60));
@@ -570,6 +576,8 @@ async function act(action,value){
       const on=!projectPinned(value);
       store.pins=await api('pin',{kind:'project',value,on});
       toast(on?'已加到常用项目':'已从常用项目移除');
+      // Redrawing the dev page must not jump the list back to where it was when the page was left.
+      if(view==='dev')projectScroll=$('#projectList')?.scrollTop||0;
       if(modal.open)modal.close();render();return;
     }
     case 'ideOpen': return ideDialog(value);
@@ -580,18 +588,23 @@ async function act(action,value){
     }
     case 'scene':{
       const result=await api('sceneRun',{name:value});
-      return toast(result.ok?`已启动「${value}」：${result.count} 项`:`「${value}」有 ${result.failed.length} 项未能打开，其余已启动`);
+      if(result.ok)return toast(`已启动「${value}」：${result.count} 项`);
+      const nameOf=step=>step.type==='app'?(store.apps.find(a=>a.id===step.value)?.name||step.value):(label(step.value)||baseName(step.value));
+      return show('场景没有全部启动',`<p class="explain">「${esc(value)}」里有 ${result.failed.length} 项没有打开，其余已启动。</p>${result.failed.map(step=>`<div class="fileRow"><span class="fileName"><b>${esc(nameOf(step))}</b><small>${esc(step.error||'位置不可访问')}</small></span></div>`).join('')}<div class="buttons">${btn('scenes','','管理场景','secondary')}${btn('close','','知道了','primary')}</div>`);
     }
     case 'scenes': return scenesDialog();
     case 'sceneForm': return sceneForm(value||null);
     case 'sceneDelete': return show('删除场景',`<p class="explain">确定删除「${esc(value)}」？只删除这个场景，不影响应用和目录。</p><div class="buttons">${btn('close','','取消','secondary')}${btn('sceneDeleteYes',value,field('trash','删除'),'primary')}</div>`);
-    case 'sceneDeleteYes':
-      await api('sceneDelete',{name:value});
-      modal.close();toast('已删除场景');return init(true);
+    case 'sceneDeleteYes':{
+      const saved=await api('sceneDelete',{name:value});
+      store.scenes=saved.scenes;store.sceneWarning=saved.warning;
+      modal.close();toast('已删除场景');return render();
+    }
     case 'clipFiles':{
-      const items=await pasteFiles();
-      if(!items.length)toast('剪贴板里没有文件。请先在资源管理器里选中文件或文件夹，按 Ctrl+C');
-      else toast(`已加入 ${items.length} 个路径`);
+      const data=await pasteFiles();
+      if(!data.total)toast('剪贴板里没有文件。请先在资源管理器里选中文件或文件夹，按 Ctrl+C');
+      else if(!data.items.length)toast(`剪贴板里的 ${data.total} 个位置不在工作台可浏览的范围（隐藏、系统目录或本地磁盘之外）`);
+      else toast(`已加入 ${data.items.length} 个路径`);
       return;
     }
     case 'pin':case 'star':{
@@ -634,8 +647,9 @@ document.addEventListener('submit',async e=>{
     const submit=form.querySelector('button[type=submit]');submit.disabled=true;
     try{
       const steps=[...scenePicked].map(key=>{const i=key.indexOf(':');return {type:key.slice(0,i),value:key.slice(i+1)};});
-      await api('sceneSave',{name:$('#sceneName').value,steps:JSON.stringify(steps),previous:sceneEditing});
-      modal.close();toast('场景已保存');await init(true);
+      const saved=await api('sceneSave',{name:$('#sceneName').value,steps:JSON.stringify(steps),previous:sceneEditing});
+      store.scenes=saved.scenes;store.sceneWarning=saved.warning;
+      modal.close();toast('场景已保存');render();
     }catch(err){errorMessage(err);}
     finally{busy=false;submit.disabled=false;}
   }
@@ -655,11 +669,14 @@ document.addEventListener('change',e=>{
   if(e.target.matches('#sceneForm input[type=checkbox]')){
     const key=e.target.dataset.type+':'+e.target.dataset.value;
     if(e.target.checked)scenePicked.add(key);else scenePicked.delete(key);
+    // A step that was only listed because it had gone disappears as soon as it is unticked.
+    if(e.target.closest('.pick.gone'))$('#sceneAppList').innerHTML=sceneAppRows(),$('#sceneDirList').innerHTML=sceneDirRows();
   }
 });
 document.addEventListener('paste',e=>{
-  if(e.target.id==='task'&&e.clipboardData&&[...e.clipboardData.types].includes('Files')){
-    e.preventDefault();act('clipFiles','').catch(errorMessage);
+  if(e.target.id==='task'&&e.clipboardData&&[...e.clipboardData.types].includes('Files')&&!busy){
+    e.preventDefault();busy=true;
+    act('clipFiles','').catch(errorMessage).finally(()=>{busy=false;});
   }
 });
 // Long lists are rebuilt in one pass after a pause in typing, instead of once per keystroke.
@@ -675,6 +692,8 @@ document.addEventListener('input',e=>{
 q.addEventListener('input',openSuggest);q.addEventListener('focus',openSuggest);q.addEventListener('click',openSuggest);
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;
+  // Enter in the app search only refreshes the list; it must not save the scene form.
+  if(e.target.id==='sceneAppSearch'&&e.key==='Enter'){e.preventDefault();clearTimeout(sceneTyping);$('#sceneAppList').innerHTML=sceneAppRows();return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!modal.open){e.preventDefault();q.focus();q.select();openSuggest();}
   if(e.key==='Escape'){hideSuggest();menu(false);q.blur();}
   if(!suggestions.hidden&&['ArrowDown','ArrowUp'].includes(e.key)){

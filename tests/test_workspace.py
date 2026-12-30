@@ -238,10 +238,13 @@ class WorkTests(unittest.TestCase):
         self.ws.save_scene('下班', [dict(type='folder', value=str(self.ws.output))])
         self.assertEqual([s['name'] for s in self.ws.scenes()], ['上班', '下班'])
         self.assertEqual(self.ws.scenes()[0]['steps'], steps)
-        for name, bad in [('', steps), ('x' * 31, steps), ('a:b', steps), ('ok', 'nope'), ('ok', [dict(type='shell', value='x')]),
+        for name, bad in [('', steps), ('x' * 31, steps), ('a\nb', steps), ('   ', steps), ('ok', 'nope'), ('ok', [dict(type='shell', value='x')]),
                           ('ok', [dict(type='folder', value=str(self.ws.data))]), ('ok', [dict(type='app', value='x' * 81)]), ('ok', steps * 7)]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.ws.save_scene(name, bad)
+        self.ws.save_scene('8:30 早会', steps)
+        self.assertIn('8:30 早会', [s['name'] for s in self.ws.scenes()])
+        self.ws.delete_scene('8:30 早会')
         with self.assertRaises(ValueError):
             self.ws.save_scene('上班', steps)
         self.ws.save_scene('工作日', [dict(type='folder', value=str(self.ws.dev))], previous='上班')
@@ -253,6 +256,15 @@ class WorkTests(unittest.TestCase):
         self.ws.data.joinpath('场景.json').write_text('{', encoding='utf-8')
         with self.assertRaises(ValueError):
             self.ws.scenes()
+
+    def test_failed_writes_leave_no_temporary_file_behind(self):
+        before = {p.name for p in self.ws.data.iterdir()}
+        self.ws.pin('dir', str(self.home), True)
+        # A lone surrogate cannot be encoded, so the write fails half way.
+        with self.assertRaises(ValueError):
+            self.ws.pin('app', '\ud800', True)
+        self.assertEqual({p.name for p in self.ws.data.iterdir()} - before, {'收藏.json'})
+        self.assertEqual(self.ws.pins(), dict(dir=[str(self.home)], app=[], project=[]))
 
     def test_metadata_search_recents_and_projects(self):
         project = self.home / '小程序'

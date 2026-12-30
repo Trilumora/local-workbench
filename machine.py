@@ -473,18 +473,29 @@ def open_project(ide, path):
         subprocess.Popen([str(cli), 'open'], cwd=str(exe.parent), creationflags=CREATE_NO_WINDOW)
         Thread(target=_hbuilder_open, args=(cli, str(path)), daemon=True, name='hbuilder-open').start()
     else:
-        subprocess.Popen([str(exe), str(path)], cwd=str(path))
+        subprocess.Popen([str(exe), str(path)])
+
+
+# Outcome of the last HBuilderX open per project, so a silent background failure can still be reported later.
+OPEN_STATUS = {}
+HBUILDER_TRIES = 30
+
+
+def open_status(path):
+    return OPEN_STATUS.get(str(path).casefold())
 
 
 def _hbuilder_open(cli, path):
-    for _ in range(30):
+    for _ in range(HBUILDER_TRIES):
         try:
             done = subprocess.run([str(cli), 'project', 'open', '--path', path], capture_output=True, timeout=20, creationflags=CREATE_NO_WINDOW)
             if done.returncode == 0:
+                OPEN_STATUS[path.casefold()] = dict(ok=True, error='')
                 return True
         except (OSError, subprocess.SubprocessError):
             pass
         time.sleep(1)
+    OPEN_STATUS[path.casefold()] = dict(ok=False, error=f'HBuilderX 没有在 {HBUILDER_TRIES} 秒内响应，请先打开 HBuilderX 再试')
     return False
 
 
@@ -492,7 +503,15 @@ def clipboard_paths():
     """Paths of files or folders copied in Explorer. Nothing else from the clipboard is read."""
     pythoncom.CoInitialize()
     try:
-        win32clipboard.OpenClipboard()
+        # Explorer holds the clipboard for a moment right after a copy; wait for it instead of failing.
+        for attempt in range(6):
+            try:
+                win32clipboard.OpenClipboard()
+                break
+            except pywintypes.error:
+                if attempt == 5:
+                    raise OSError('剪贴板正被其他程序占用，请稍后再试')
+                time.sleep(0.05)
         try:
             if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_HDROP):
                 return []

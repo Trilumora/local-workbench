@@ -67,6 +67,14 @@ def describe(p, info=None):
                 openable=not folder and p.suffix.lower() in OPENABLE)
 
 
+def scene_name(text):
+    """Scene names are labels, not file names: any visible text in one line is fine."""
+    name = str(text).strip()
+    if not name or len(name) > 30 or re.search(r'[\x00-\x1f\x7f]', name):
+        raise ValueError('场景名称需要 1 到 30 个字符，不能包含换行等控制字符')
+    return name
+
+
 class Workspace:
     def __init__(self, base, drives, common, project_roots):
         self.base = Path(base)
@@ -326,9 +334,15 @@ class Workspace:
 
     def _write_json(self, name, obj):
         self.checked(self.data, private=True)
-        with tempfile.NamedTemporaryFile(dir=self.data, mode='w', encoding='utf-8', delete=False) as f:
-            json.dump(obj, f, ensure_ascii=False)
-        os.replace(f.name, self.data / name)
+        fd, temp = tempfile.mkstemp(dir=self.data, prefix='tmp', suffix='.json')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(obj, f, ensure_ascii=False)
+            os.replace(temp, self.data / name)
+        except BaseException:
+            # The handle is closed by now; never leave a half-written file next to the user's data.
+            Path(temp).unlink(missing_ok=True)
+            raise
 
     def pin(self, kind, value, enabled):
         if kind not in PIN_KINDS or not isinstance(enabled, bool):
@@ -383,7 +397,7 @@ class Workspace:
             raise ValueError
         for scene in scenes:
             steps = scene.get('steps') if isinstance(scene, dict) else None
-            if not isinstance(scene, dict) or not isinstance(scene.get('name'), str) or not 1 <= len(scene['name']) <= 30 or not isinstance(steps, list) or len(steps) > 12:
+            if not isinstance(scene, dict) or scene_name(scene.get('name')) != scene.get('name') or not isinstance(steps, list) or len(steps) > 12:
                 raise ValueError
             for step in steps:
                 if not isinstance(step, dict) or step.get('type') not in ('app', 'folder') or not isinstance(step.get('value'), str) or not 1 <= len(step['value']) <= (80 if step['type'] == 'app' else 260):
@@ -391,10 +405,7 @@ class Workspace:
         return scenes
 
     def save_scene(self, name, steps, previous=None):
-        name = str(name).strip()
-        valid_name(name)
-        if len(name) > 30:
-            raise ValueError('场景名称最多 30 个字符')
+        name = scene_name(name)
         clean = []
         for step in steps if isinstance(steps, list) else []:
             kind = step.get('type') if isinstance(step, dict) else None

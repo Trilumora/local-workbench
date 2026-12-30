@@ -30,7 +30,8 @@ function match(input,data) {
   // Scenes run by name, or with a short verb in front: "开始上班".
   if (Array.isArray(data.scenes)) {
     const key=s=>String(s.name||'').replace(/\s/g,'').toLowerCase();
-    const hit=data.scenes.find(s=>key(s)&&[key(s),...['开始','执行','运行','开始场景','执行场景','运行场景'].map(prefix=>prefix+key(s))].includes(q));
+    // "打开微信" keeps opening the app; a bare name or a verb in front runs the scene.
+    const hit=data.scenes.find(s=>key(s)&&['开始','执行','运行','开始场景','执行场景','运行场景'].some(prefix=>q===prefix+key(s))||!open&&key(s)===q);
     if(hit) return result('scene',hit.name);
   }
   const aliases={ppt:'powerpoint',微信开发工具:'wxdev',谷歌浏览器:'chrome',浏览器:'edge',资源管理器:'explorer',任务管理器:'taskmgr',命令行:'terminal'};

@@ -253,3 +253,29 @@ test('场景管理弹窗列出已有场景，表单只列常用应用并随搜�
   assert.match(vm.runInContext(`sceneAppRows()`,ctx),/QQ音乐/);
   assert.doesNotMatch(vm.runInContext(`sceneAppRows()`,ctx),/>Word</);
 });
+test('场景表单把不在候选里的已选步骤显示为已失效，可以取消',()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={apps:[{id:'word',name:'Word',curated:true}],places:[{name:'桌面',path:'C:\\\\Desktop'}],output:'C:\\\\o',dev:'C:\\\\d',pins:{app:[],dir:[],project:[]},ides:[],scenes:[{name:'旧',steps:[{type:'app',value:'gone'},{type:'folder',value:'C:\\\\gone'}]}]};show=(t,h)=>events.push(h);sceneForm('旧');`,ctx);
+  const apps=vm.runInContext(`sceneAppRows()`,ctx), dirs=vm.runInContext(`sceneDirRows()`,ctx);
+  assert.match(apps,/data-type="app" data-value="gone" checked/);
+  assert.match(apps,/已失效/);
+  assert.match(dirs,/data-type="folder" data-value="C:\\gone" checked/);
+  assert.match(dirs,/已失效/);
+});
+test('场景运行失败时列出原因，保存和删除直接更新列表而不全量刷新',async()=>{
+  const {ctx}=setup();
+  vm.runInContext(`store={scenes:[{name:'上班',steps:[]}],pins:{project:[],dir:[],app:[]},apps:[],ides:[]};modal.close=()=>events.push('close');`,ctx);
+  vm.runInContext(`api=async()=>({ok:false,count:2,failed:[{type:'app',value:'gone',error:'找不到该应用'}]});show=(t,h)=>events.push(h);toast=m=>events.push(m);`,ctx);
+  await vm.runInContext(`act('scene','上班')`,ctx);
+  assert.match(ctx.events.pop(),/找不到该应用/);
+  vm.runInContext(`api=async (name,data)=>({scenes:[],warning:''});init=async()=>events.push('init');render=()=>events.push('render');toast=m=>events.push(m);`,ctx);
+  await vm.runInContext(`act('sceneDeleteYes','上班')`,ctx);
+  assert.equal(vm.runInContext(`store.scenes.length`,ctx),0);
+  assert.equal(JSON.stringify(ctx.events),JSON.stringify(['close','已删除场景','render']));
+});
+test('剪贴板里有文件但都不在可浏览范围时说明原因',async()=>{
+  const {ctx}=setup();
+  vm.runInContext(`api=async()=>({items:[],total:3});toast=m=>events.push(m);`,ctx);
+  await vm.runInContext(`act('clipFiles','')`,ctx);
+  assert.match(ctx.events.pop(),/不在工作台可浏览的范围/);
+});

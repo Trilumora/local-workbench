@@ -2,6 +2,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from threading import Event, Thread
 import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -273,6 +274,11 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0], without_excel)
             start.assert_called_once()
         self.assertEqual(self.call('/api/sceneRun', {'name': '没有'})[0], 400)
+        folder_only = json.dumps([dict(type='folder', value=str(self.app.ws.output))])
+        self.assertEqual(self.call('/api/sceneSave', {'name': '只开目录', 'steps': folder_only})[0], 200)
+        with patch('server.os.startfile', side_effect=FileNotFoundError(2, 'missing')):
+            result = json.loads(self.call('/api/sceneRun', {'name': '只开目录'})[1])
+        self.assertEqual((result['ok'], result['failed'][0]['error']), (False, '目录不存在或已被移动'))
         self.assertEqual(self.call('/api/sceneDelete', {'name': '上班'})[0], 200)
         self.assertEqual(self.call('/api/sceneDelete', {'name': '上班'})[0], 400)
 
@@ -286,3 +292,34 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in result['items']], ['说明.txt'])
         with patch('machine.clipboard_paths', side_effect=OSError('剪贴板正被其他程序占用')):
             self.assertEqual(self.call('/api/clipFiles', {})[0], 409)
+
+    def test_pinned_projects_open_before_the_project_list_is_loaded(self):
+        project = self.temp.name + r'\首页项目'
+        Path(project).mkdir()
+        with patch('machine.catalog', return_value=({}, '')):
+            fresh = server.make(Path(self.temp.name) / 'fresh', 0, drives=[Path(self.temp.name)])
+            try:
+                fresh.ides = [dict(id='idea', name='IntelliJ IDEA', path=r'C:\Tools\idea64.exe', kind='jetbrains')]
+                with self.assertRaises(ValueError):
+                    fresh.apply('ideFor', {'path': project})
+                fresh.ws.pin('project', project, True)
+                found = fresh.apply('ideFor', {'path': project.upper()})
+                self.assertEqual((found['default'], found['status']), ('idea', None))
+                with patch('machine.open_project') as open_project, patch.object(fresh.ws, 'remember_ide', side_effect=ValueError('disk full')):
+                    # The tool already started, so a failed note-taking must not turn into an error.
+                    self.assertEqual(fresh.apply('ideOpen', {'path': project, 'ide': 'idea'}), {'ok': True})
+                    open_project.assert_called_once_with(fresh.ides[0], project)
+                self.assertEqual(fresh.apply('pin', {'kind': 'project', 'value': project, 'on': True})['project'], [project])
+                shutil.rmtree(project)
+                with self.assertRaises((ValueError, OSError)):
+                    fresh.apply('ideFor', {'path': project})
+            finally:
+                fresh.server_close()
+
+    def test_clipboard_report_counts_what_was_copied_and_skips_vanished_files(self):
+        sample = self.app.ws.output / '说明.txt'
+        sample.write_text('x', encoding='utf-8')
+        missing = self.app.ws.output / '已消失.txt'
+        with patch('machine.clipboard_paths', return_value=[str(sample), str(missing), str(self.app.ws.data)]):
+            result = json.loads(self.call('/api/clipFiles', {})[1])
+        self.assertEqual((result['total'], [item['name'] for item in result['items']]), (3, ['说明.txt']))
